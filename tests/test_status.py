@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from yolo_annotator.models import ImageEntry, ImageItem, ImageStatus
 from yolo_annotator.status import count_statuses, derive_status, stats_text
 
@@ -35,9 +37,35 @@ def test_saved_wins_over_edited_when_txt_is_on_disk():
     assert derive_status(entry(edited=True, saved=True), has_label_file=True) is ImageStatus.SAVED
 
 
-def test_saved_without_txt_is_unsaved_again():
-    """草稿说存过，但 txt 被外部删了：不能再报已保存，提示重新保存。"""
-    assert derive_status(entry(saved=True), has_label_file=False) is ImageStatus.EDITED
+def test_saved_without_txt_and_unedited_is_predicted():
+    """草稿说存过，但 txt 被外部删了；人没改过框，退回已预标注，不能报已保存。"""
+    assert derive_status(entry(saved=True), has_label_file=False) is ImageStatus.PREDICTED
+
+
+def test_saved_without_txt_and_edited_is_unsaved():
+    """txt 被外部删了，草稿里还有没落盘的人工修改：算未保存。"""
+    assert derive_status(entry(saved=True, edited=True), has_label_file=False) is ImageStatus.EDITED
+
+
+@pytest.mark.parametrize(
+    ("has_draft", "saved", "edited", "has_label_file", "expected"),
+    [
+        (False, False, False, False, ImageStatus.PENDING),
+        (False, False, False, True, ImageStatus.SAVED),
+        (True, False, False, False, ImageStatus.PREDICTED),
+        (True, False, False, True, ImageStatus.PREDICTED),
+        (True, False, True, False, ImageStatus.EDITED),
+        (True, False, True, True, ImageStatus.EDITED),
+        (True, True, False, False, ImageStatus.PREDICTED),
+        (True, True, False, True, ImageStatus.SAVED),
+        (True, True, True, False, ImageStatus.EDITED),
+        (True, True, True, True, ImageStatus.SAVED),
+    ],
+)
+def test_derive_status_truth_table(has_draft, saved, edited, has_label_file, expected):
+    """无草稿看 txt；有草稿时 saved 只在 txt 在盘时算已保存，否则看 edited。"""
+    draft = ImageEntry(rel="a.jpg", saved=saved, edited=edited) if has_draft else None
+    assert derive_status(draft, has_label_file) is expected
 
 
 def test_txt_without_draft_is_saved_for_legacy_data():

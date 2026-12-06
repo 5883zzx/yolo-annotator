@@ -22,14 +22,15 @@ def derive_status(entry: ImageEntry | None, has_label_file: bool) -> ImageStatus
     """由草稿条目 + 是否有同名 txt 推出四态之一。
 
     「已保存」要求两件事同时成立：草稿里 saved 为真，且 txt 真的在磁盘上。
-    txt 被外部删掉后不能再报已保存，按未保存处理，提醒人重新保存一次。
+    txt 被外部删掉后不能再报已保存；此时没有人工修改的图退回「已预标注」，
+    有人工修改的图才算「未保存」。
     重跑预标注会把 saved 归零，此时磁盘上的旧 txt 属于上一轮，只算「已预标注」。
     没有草稿条目（只有 txt 的老数据）才用 txt 的存在性兜底。
     """
     if entry is not None:
         if entry.saved and has_label_file:
             return ImageStatus.SAVED
-        if entry.saved or entry.edited:
+        if entry.edited:
             return ImageStatus.EDITED
         return ImageStatus.PREDICTED
     return ImageStatus.SAVED if has_label_file else ImageStatus.PENDING
