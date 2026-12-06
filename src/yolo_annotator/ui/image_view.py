@@ -26,6 +26,11 @@ LABEL_BG = QColor(0, 0, 0, 170)
 class ImageView(QGraphicsView):
     boxClicked = Signal(int)  # 被点中的框序号；-1 表示点在空白处
 
+    #: 一格滚轮（120 单位）放大 15%；触摸板的零碎增量按同一比例折算。
+    ZOOM_STEP = 1.15
+    MIN_ZOOM = 0.02
+    MAX_ZOOM = 40.0
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._scene = QGraphicsScene(self)
@@ -34,7 +39,11 @@ class ImageView(QGraphicsView):
         self._boxes: list[Box] = []
         self._selected: int = -1
         self._fit_mode = True
-        self._pan_anchor: QPoint | None = None
+        self._last_pan_pos: QPoint | None = None
+        # 视口中心盯着哪个原图像素。窗口尺寸变化时靠它把画面钉住 ——
+        # resizeEvent 进来时视口已经变过尺寸了，现场再算已经晚了。
+        self._center_scene: QPointF | None = None
+        self._hold_center = False
 
         self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         # 左键留给点选框，所以平移走中键拖动（见 mousePressEvent）。
@@ -46,23 +55,29 @@ class ImageView(QGraphicsView):
         self.setFrameShape(QGraphicsView.NoFrame)
         self.setFocusPolicy(Qt.StrongFocus)
 
+        # 用户拖滚动条也算"看着哪里"，跟着记，免得下次改窗口大小时跳回老位置
+        for bar in (self.horizontalScrollBar(), self.verticalScrollBar()):
+            bar.valueChanged.connect(self._remember_center)
+
     # ---------- 内容 ----------
     def set_image(self, image: QImage) -> None:
         self._scene.clear()
         self._pixmap_item = QGraphicsPixmapItem(QPixmap.fromImage(image))
         self._scene.addItem(self._pixmap_item)
-        self._scene.setSceneRect(QRectF(0, 0, image.width(), image.height()))
         self._boxes = []
         self._selected = -1
-        self._fit_mode = True
+        self._last_pan_pos = None
+        self._center_scene = None
         self.fit()
 
     def clear_image(self) -> None:
         self._scene.clear()
+        self._scene.setSceneRect(QRectF())
         self._pixmap_item = None
         self._boxes = []
         self._selected = -1
-        self._pan_anchor = None
+        self._last_pan_pos = None
+        self._center_scene = None
         self._fit_mode = True
         self.resetTransform()
 
@@ -85,25 +100,22 @@ class ImageView(QGraphicsView):
         self.viewport().update()
 
     # ---------- 缩放 / 平移 ----------
+    def zoom_factor(self) -> float:
+        """当前缩放倍数（1.0 == 原图像素 1:1 显示）。"""
+        return self.transform().m11()
+
     def fit(self) -> None:
         """适应窗口。之后窗口尺寸变化会继续自动适应，直到用户手动缩放。"""
         self._fit_mode = True
         if self._pixmap_item is None:
             return
-        # 视口退化（刚创建、被压到 0 像素）时 fitInView 会算不出比例并刷警告；
+        # 视口退化（刚创建、被压到 0 像素）时 fitInView 算不出比例还会刷警告，
         # 等真正拿到尺寸的 resizeEvent 再来一次即可。
         if self.viewport().width() < 2 or self.viewport().height() < 2:
             return
+        self._scene.setSceneRect(self._image_rect())
         self.fitInView(self._pixmap_item, Qt.KeepAspectRatio)
-
-    def zoom_factor(self) -> float:
-        """当前缩放倍数（1.0 == 原图像素 1:1 显示）。"""
-        return self.transform().m11()
-
-    #: 一格滚轮（120 单位）放大 15%；触摸板的零碎小增量按同样比例折算。
-    ZOOM_STEP = 1.15
-    MIN_ZOOM = 0.02
-    MAX_ZOOM = 40.0
+        self._remember_center()
 
     def wheelEvent(self, event) -> None:  # noqa: N802 - Qt 命名
         if self._pixmap_item is None:
@@ -132,42 +144,70 @@ class ImageView(QGraphicsView):
         """
         anchor_scene = self.mapToScene(anchor)
         self.scale(ratio, ratio)
-        drift = self.mapFromScene(anchor_scene) - anchor
+        self._refresh_scene_rect()
+        offset = self.mapFromScene(anchor_scene) - anchor
+        self._scroll_by(offset.x(), offset.y())
+        self._remember_center()
+
+    def _image_rect(self) -> QRectF:
+        if self._pixmap_item is None:
+            return QRectF()
+        return QRectF(self._pixmap_item.boundingRect())
+
+    def _refresh_scene_rect(self) -> None:
+        """手动缩放时给场景四周加上余量，让平移与锚点补偿有地方可走。
+
+        QGraphicsView 在场景比视口小时会把场景居中、滚动条范围是 0，
+        此时想让鼠标下的像素不动是做不到的（没有可滚的余量）。
+        适应窗口时保持场景 == 图片，这样图小的时候干净地居中、不出滚动条。
+        """
+        if self._pixmap_item is None:
+            return
+        rect = self._image_rect()
+        zoom = self.zoom_factor()
+        if not self._fit_mode and zoom > 0:
+            # 每边留半个屏幕的余量：只有这样滚动条才滚得动，
+            # "鼠标下的像素不动"在图的任意位置（含边缘）才成立。
+            pad_x = self.viewport().width() / zoom / 2
+            pad_y = self.viewport().height() / zoom / 2
+            rect = rect.adjusted(-pad_x, -pad_y, pad_x, pad_y)
+        self._scene.setSceneRect(rect)
+
+    def _scroll_by(self, dx: float, dy: float) -> None:
         horizontal = self.horizontalScrollBar()
         vertical = self.verticalScrollBar()
-        horizontal.setValue(horizontal.value() + drift.x())
-        vertical.setValue(vertical.value() + drift.y())
+        horizontal.setValue(horizontal.value() + round(dx))
+        vertical.setValue(vertical.value() + round(dy))
+        self._remember_center()
+
+    def _remember_center(self, *_ignored) -> None:
+        """记下视口中心对着的原图像素。"""
+        if self._hold_center or self._pixmap_item is None:
+            return
+        self._center_scene = self.mapToScene(self.viewport().rect().center())
 
     def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
         if self._fit_mode:
+            super().resizeEvent(event)
             self.fit()
-
-    def _begin_pan(self, pos: QPoint) -> None:
-        self._pan_anchor = pos
-        self.setCursor(Qt.ClosedHandCursor)
-
-    def _pan_to(self, pos: QPoint) -> None:
-        """拖动平移：只改滚动条，不动 transform。
-
-        变换不动，mapFromScene / mapToScene 的换算就不会漂移；
-        框的屏幕位置由滚动条偏移自动跟着走。
-        """
-        if self._pan_anchor is None:
             return
-        delta = pos - self._pan_anchor
-        self._pan_anchor = pos
-        horizontal = self.horizontalScrollBar()
-        vertical = self.verticalScrollBar()
-        horizontal.setValue(horizontal.value() - delta.x())
-        vertical.setValue(vertical.value() - delta.y())
-
-    def _end_pan(self) -> None:
-        self._pan_anchor = None
-        self.unsetCursor()
+        # 手动缩放过：保住视口中心被看到的那块内容。Qt 在 resize 时会把内容
+        # 往左上角挤，不钉住的话窗口一变大小就找不到刚才看的地方了。
+        center = self._center_scene
+        self._hold_center = True
+        try:
+            super().resizeEvent(event)
+            self._refresh_scene_rect()
+            if center is not None:
+                self.centerOn(center)
+        finally:
+            self._hold_center = False
+        self._remember_center()
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
-        self.fit()
+        if event.button() == Qt.LeftButton:
+            self.fit()
+        event.accept()
 
     # ---------- 命中 ----------
     def scene_pos_of(self, viewport_pos: QPoint) -> QPointF:
@@ -180,7 +220,8 @@ class ImageView(QGraphicsView):
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MiddleButton and self._pixmap_item is not None:
-            self._begin_pan(event.position().toPoint())
+            self._last_pan_pos = event.position().toPoint()
+            self.setCursor(Qt.ClosedHandCursor)
             event.accept()
             return
         if event.button() == Qt.LeftButton and self._pixmap_item is not None:
@@ -193,15 +234,21 @@ class ImageView(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
-        if self._pan_anchor is not None and event.buttons() & Qt.MiddleButton:
-            self._pan_to(event.position().toPoint())
+        if self._last_pan_pos is not None and event.buttons() & Qt.MiddleButton:
+            pos = event.position().toPoint()
+            delta = pos - self._last_pan_pos
+            self._last_pan_pos = pos
+            # 手指往左拖 = 内容往左走 = 滚动条往前推
+            self._scroll_by(-delta.x(), -delta.y())
+            self._remember_center()
             event.accept()
             return
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
-        if event.button() == Qt.MiddleButton and self._pan_anchor is not None:
-            self._end_pan()
+        if event.button() == Qt.MiddleButton and self._last_pan_pos is not None:
+            self._last_pan_pos = None
+            self.unsetCursor()
             event.accept()
             return
         super().mouseReleaseEvent(event)
