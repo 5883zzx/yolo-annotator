@@ -225,6 +225,7 @@ class MainWindow(QMainWindow):
         return panel
 
     def _bind_shortcuts(self) -> None:
+        self._edit_shortcuts: list[QShortcut] = []
         for keys, slot in (
             ("S", lambda: self._save_current(advance=True)),
             ("Delete", self._delete_selected),
@@ -234,6 +235,8 @@ class MainWindow(QMainWindow):
             shortcut = QShortcut(QKeySequence(keys), self)
             shortcut.setContext(Qt.WindowShortcut)
             shortcut.activated.connect(slot)
+            if keys in ("S", "Delete"):
+                self._edit_shortcuts.append(shortcut)
 
     # ------------------------------------------------------------- 导入
     def _choose_folder(self) -> None:
@@ -345,6 +348,12 @@ class MainWindow(QMainWindow):
         """
         if not self._dirty:
             return True
+        if self._worker is not None:
+            # 批处理中不写 txt：删除已经即时记进草稿，等批次结束再保存，
+            # 免得界面线程和后台线程同时写 drafts.json。
+            self._dirty = False
+            self.statusBar().showMessage("预标注进行中：删过的框已记入草稿，跑完再保存 txt", 4000)
+            return True
         current = self._current_item()
         name = current.name if current is not None else ""
         box = QMessageBox(
@@ -424,6 +433,11 @@ class MainWindow(QMainWindow):
         running = self._worker is not None
         for widget in (self.delete_button, self.clear_button, self.save_button):
             widget.setEnabled(has_image and not running)
+        # 快捷键不走按钮的 enabled，必须单独锁；否则批处理中 S/Delete 仍能写盘
+        for shortcut in self._edit_shortcuts:
+            shortcut.setEnabled(not running)
+        # 批处理中重新导入会把 _items/_store 换掉，进度回调用 index 对不上
+        self.import_button.setEnabled(not running)
         self.prev_button.setEnabled(has_image and self._index > 0)
         self.next_button.setEnabled(has_image and self._index < len(self._items) - 1)
         self.start_button.setEnabled(bool(self._items) and not running)
@@ -605,22 +619,24 @@ class MainWindow(QMainWindow):
         item = self._items[index - 1] if 0 <= index - 1 < len(self._items) else None
         if item is None:
             return
+        changed = False
         if state == "failed":
             # 记在行上：弹窗关掉之后还能悬停查看，不用记住是哪张
             item.error = message
-            self._format_status_only(item)
-            return
-        if item.error:
-            item.error = ""
-            self._format_status_only(item)
+            changed = True
+        elif item.error is not None:
+            item.error = None
+            changed = True
         if state == "done" and self._store is not None:
             item.entry = self._store.get(item.rel)
             item.status = ImageStatus.PREDICTED
-            self._format_status_only(item)
+            changed = True
             self._refresh_stats()
             if self._index == index - 1 and not self._dirty:
                 self._boxes = list(item.entry.boxes) if item.entry else []
                 self.view.set_boxes(self._boxes)
+        if changed:
+            self._format_status_only(item)
 
     def _on_batch_completed(self, summary) -> None:
         if self.progress.maximum() == 0:

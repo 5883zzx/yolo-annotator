@@ -68,10 +68,6 @@ class Detector:
         self._names: ClassMap | None = None
 
     # ---------- 加载 ----------
-    def validate_weights(self) -> str | None:
-        """启动前的廉价检查：只碰文件系统，不 import torch。返回错误文案或 None。"""
-        return weights_problem(self.weights)
-
     def load(self) -> "Detector":
         if self._model is not None:
             return self
@@ -81,10 +77,9 @@ class Detector:
             )
 
         # 只给路径不给文件名时，尽早报错，别让它去下载一个不存在的文件
-        candidate = Path(self.weights).expanduser()
-        looks_like_path = os.sep in self.weights or "/" in self.weights
-        if looks_like_path and not candidate.is_file():
-            raise ModelUnavailable(f"权重文件不存在：{candidate}")
+        problem = weights_problem(self.weights)
+        if problem:
+            raise ModelUnavailable(problem)
 
         try:
             from ultralytics import YOLO
@@ -107,10 +102,6 @@ class Detector:
         if self._names is None:
             raise ModelUnavailable("模型还没加载，先调用 load()。")
         return self._names
-
-    @property
-    def display_name(self) -> str:
-        return Path(self.weights).name
 
     # ---------- 推理 ----------
     def detect(self, image_path: str | os.PathLike[str]) -> tuple[list[Box], int, int]:

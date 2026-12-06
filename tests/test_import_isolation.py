@@ -17,7 +17,9 @@ def test_batch_executor_and_detector_import_without_qt_or_torch():
         "assert 'torch' not in sys.modules, 'torch imported'"
     )
     env = dict(os.environ)
-    env["PYTHONPATH"] = str(root / "src")
+    env["PYTHONPATH"] = os.pathsep.join(
+        part for part in (str(root / "src"), env.get("PYTHONPATH", "")) if part
+    )
     result = subprocess.run(
         [sys.executable, "-c", code],
         capture_output=True,
