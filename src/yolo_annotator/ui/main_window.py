@@ -42,6 +42,7 @@ from ..config import (
     MODEL_PRESETS,
 )
 from ..detector import Detector, weights_problem
+from ..device import MIN_GPU_MEMORY_BYTES
 from ..draft import DraftStore
 from ..imageio import ImageLoadError, load_bgr
 from ..models import Box, ImageItem, ImageStatus
@@ -142,9 +143,10 @@ class MainWindow(QMainWindow):
 
         self.device_combo = QComboBox()
         self.device_combo.addItems(list(DEVICE_CHOICES))
+        threshold_gib = MIN_GPU_MEMORY_BYTES / 1024**3
         self.device_combo.setToolTip(
-            "auto：有可用 GPU 且显存不低于 3 GB 时用 GPU，否则自动回落到 CPU；"
-            "小显存机器也可直接选 cpu"
+            f"auto：有可用 GPU 且显存不低于 {threshold_gib:.0f} GiB 时用 GPU，否则自动回落到 CPU；"
+            "小显存机器也可直接选 cpu，想强制试 GPU 就选 0"
         )
         form.addRow("设备", self.device_combo)
 
@@ -335,6 +337,11 @@ class MainWindow(QMainWindow):
             if entry.imgsz:
                 parts.append(f"imgsz {entry.imgsz}")
             lines.append("预标注：" + " · ".join(parts))
+            if entry.prev_model:
+                lines.append(
+                    f"已被 {entry.model} 覆盖"
+                    f"（原 {entry.prev_model} · 置信度 {entry.prev_conf:.2f}）"
+                )
         if item.error:
             lines.append(f"预标注失败：{item.error}")
         return "\n".join(lines)
@@ -519,12 +526,18 @@ class MainWindow(QMainWindow):
         item = self._current_item()
         if item is None:
             return
+        was_fallback = self._paths is not None and self._paths.fell_back
         item.dirty = True
         self._dirty = True
         item.status = ImageStatus.EDITED
         self._persist_edit(item)
         self._format_status_only(item)
-        self.statusBar().showMessage(message, 3000)
+        if self._paths is not None and self._paths.fell_back and not was_fallback:
+            # _fall_back 的提示会被这条删除反馈覆盖，把落点接在删除文案后面。
+            message += f"；{self._paths.describe_output()}"
+            self.statusBar().showMessage(message, 15000)
+        else:
+            self.statusBar().showMessage(message, 3000)
         self._refresh_stats()
 
     def _persist_edit(self, item: ImageItem) -> None:
@@ -660,7 +673,7 @@ class MainWindow(QMainWindow):
             parent = Path(current).expanduser().parent
             start = str(parent if parent.exists() else Path.cwd())
         filename, _ = QFileDialog.getOpenFileName(
-            self, "选择权重文件", start, "PyTorch 权重 (*.pt);;所有文件 (*)"
+            self, "选择权重文件", start, "PyTorch 权重 (*.pt)"
         )
         if filename:
             self.model_combo.setCurrentText(filename)

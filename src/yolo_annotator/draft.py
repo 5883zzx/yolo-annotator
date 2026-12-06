@@ -192,6 +192,10 @@ class DraftStore:
         imgsz: int,
     ) -> ImageEntry:
         entry = self.images.get(rel) or ImageEntry(rel=rel)
+        if entry.model and model and entry.model != model:
+            # 在覆盖前留一份旧模型，重跑后仍能看出这张图被新模型换过
+            entry.prev_model = entry.model
+            entry.prev_conf = entry.conf
         entry.boxes = list(boxes)
         entry.width = int(width)
         entry.height = int(height)

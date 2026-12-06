@@ -29,6 +29,16 @@ def test_windows_revocation_error_is_recognized_as_a_certificate_problem(tmp_pat
     assert "curl.exe --ssl-no-revoke" in text
 
 
+def test_a_plain_tls_reset_is_not_reported_as_a_certificate_problem(tmp_path):
+    """TLS 连接被重置也走 SSL 异常，但它不是证书/吊销问题，别给吊销绕行方案。"""
+    error = ssl.SSLError("EOF occurred in violation of protocol")
+
+    text = describe_load_failure("yolo11s.pt", error, project_root=tmp_path)
+
+    assert "curl.exe --ssl-no-revoke" not in text
+    assert "浏览" in text
+
+
 def test_a_wrapped_certificate_error_still_counts(tmp_path):
     inner = ssl.SSLError("CERTIFICATE_VERIFY_FAILED")
     outer = RuntimeError("下载失败")

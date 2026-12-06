@@ -189,6 +189,8 @@ def test_rerun_with_a_new_model_records_it_and_says_what_it_overwrote(tmp_path):
     entry = DraftStore.load(store.path).get("a.jpg")
     assert entry is not None
     assert (entry.model, entry.conf, entry.imgsz) == ("yolo11m.pt", 0.4, 960)
+    # 旧模型要留在草稿里，重启后仍看得出这张图被新模型覆盖过
+    assert (entry.prev_model, entry.prev_conf) == ("yolo11s.pt", 0.25)
     assert summary.overwrites == {"yolo11s.pt": 1}
 
 
@@ -203,6 +205,7 @@ def test_a_rerun_with_the_same_model_is_not_reported_as_an_overwrite(tmp_path):
 
     assert summary.overwrites == {}
     assert summary.overwritten == 0
+    assert store.get("a.jpg").prev_model == ""
 
 
 def test_changing_confidence_merges_with_the_rerun_policy(tmp_path):

@@ -123,6 +123,9 @@ class ImageEntry:
     model: str = ""
     conf: float = 0.0
     imgsz: int = 0
+    # 上一次预标注用的模型；换模型覆盖后保留，让"已被新模型覆盖"在草稿里可见。
+    prev_model: str = ""
+    prev_conf: float = 0.0
 
     def to_dict(self) -> dict:
         return {
@@ -134,6 +137,8 @@ class ImageEntry:
             "model": self.model,
             "conf": self.conf,
             "imgsz": self.imgsz,
+            "prev_model": self.prev_model,
+            "prev_conf": self.prev_conf,
         }
 
     @classmethod
@@ -148,6 +153,8 @@ class ImageEntry:
             model=str(data.get("model", "")),
             conf=float(data.get("conf", 0.0)),
             imgsz=int(data.get("imgsz", 0)),
+            prev_model=str(data.get("prev_model", "")),
+            prev_conf=float(data.get("prev_conf", 0.0)),
         )
 
 

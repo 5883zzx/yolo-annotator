@@ -7,7 +7,6 @@ ultralytics 只在第一次真正加载模型时才 import：单元测试和"只
 from __future__ import annotations
 
 import os
-import ssl
 from pathlib import Path
 
 from .classmap import ClassMap
@@ -17,8 +16,9 @@ from .config import (
     DEFAULT_IOU,
     DEFAULT_MAX_DET,
     DEFAULT_MODEL,
+    OFFICIAL_WEIGHTS,
 )
-from .device import choose_device
+from .device import choose_device, is_auto
 from .models import Box
 
 
@@ -35,16 +35,15 @@ def _torch_available() -> bool:
 
 
 _OFFICIAL_ASSET_URL = "https://github.com/ultralytics/assets/releases/download/v8.4.0/{name}"
-_OFFICIAL_WEIGHTS = ("yolo11n.pt", "yolo11s.pt", "yolo11m.pt", "yolo11l.pt", "yolo11x.pt")
 
 # 证书链不全、代理、Windows schannel 吊销检查，最后都会落成这些字样之一。
+# 这里刻意只收"证书/吊销"字样：TLS 连接被重置之类的普通网络错误不该被说成证书问题。
 _CERT_MARKERS = (
     "certificate verify failed",
+    "certificate_verify_failed",
     "certificateverificationerror",
     "crypt_e_no_revocation_check",
     "sslcertverification",
-    "sslerror",
-    "ssl: ",
     "schannel",
     "revocation",
     "unable to get local issuer certificate",
@@ -58,10 +57,19 @@ def _probe_cuda() -> tuple[bool, int | None]:
     except Exception:
         return False, None
     try:
-        if not torch.cuda.is_available() or torch.cuda.device_count() < 1:
+        available = torch.cuda.is_available()
+    except Exception:
+        # is_available() 自己都炸了（驱动损坏）：当作没有 GPU，别把异常甩给用户
+        return False, None
+    if not available:
+        return False, None
+    try:
+        if torch.cuda.device_count() < 1:
             return False, None
         props = torch.cuda.get_device_properties(0)
-        return True, int(getattr(props, "total_memory", 0) or 0)
+        total = int(getattr(props, "total_memory", 0) or 0)
+        # 读不出显存时返回 None，交给 choose_device 按"能用的卡"处理
+        return True, (total or None)
     except Exception:
         # CUDA 说可用但读不出显存：别把一张可能能用的卡丢掉
         return True, None
@@ -80,14 +88,12 @@ def _exception_text(exc: BaseException) -> str:
 
 
 def _looks_like_certificate_failure(exc: BaseException) -> bool:
-    if isinstance(exc, ssl.SSLError):
-        return True
     text = _exception_text(exc).lower()
     return any(marker in text for marker in _CERT_MARKERS)
 
 
 def _asset_url(name: str) -> str | None:
-    return _OFFICIAL_ASSET_URL.format(name=name) if name in _OFFICIAL_WEIGHTS else None
+    return _OFFICIAL_ASSET_URL.format(name=name) if name in OFFICIAL_WEIGHTS else None
 
 
 def describe_load_failure(
@@ -223,7 +229,7 @@ class Detector:
             # 换 CPU 再试一次。显式指定 GPU 时不替用户降级，让错误如实抛出去。
             if (
                 self.device == "cpu"
-                or self.device_request.strip().lower() not in ("auto", "", "none")
+                or not is_auto(self.device_request)
                 or not _is_cuda_failure(exc)
             ):
                 raise

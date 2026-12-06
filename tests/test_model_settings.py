@@ -13,15 +13,9 @@ from yolo_annotator.pipeline import BatchSummary
 def _seed(folder: Path, model: str = "yolo11m.pt", conf: float = 0.42, imgsz: int = 960) -> None:
     paths = resolve(folder)
     store = DraftStore.load(paths.draft_file)
-    store.set_prediction(
-        "a.png",
-        [Box(cls_id=0, name="weed", conf=0.8, xyxy=(1, 2, 8, 9))],
-        16,
-        12,
-        model,
-        conf,
-        imgsz,
-    )
+    box = Box(cls_id=0, name="weed", conf=0.8, xyxy=(1, 2, 8, 9))
+    store.set_prediction("a.png", [box], 16, 12, "yolo11s.pt", 0.25, 640)
+    store.set_prediction("a.png", [box], 16, 12, model, conf, imgsz)
     store.save()
 
 
@@ -45,7 +39,10 @@ def test_device_offers_auto_and_forced_cpu(make_window):
 
     choices = [window.device_combo.itemText(i) for i in range(window.device_combo.count())]
     assert choices[:2] == ["auto", "cpu"]
-    assert "auto" in window.device_combo.toolTip()
+    tip = window.device_combo.toolTip()
+    assert "auto" in tip
+    assert "GiB" in tip
+    assert "0" in tip
 
 
 def test_the_tooltip_shows_which_model_and_confidence_made_the_boxes(make_window, tmp_path, write_png):
@@ -59,6 +56,9 @@ def test_the_tooltip_shows_which_model_and_confidence_made_the_boxes(make_window
     assert "yolo11m.pt" in tooltip
     assert "0.42" in tooltip
     assert "960" in tooltip
+    # 重启后仍能看出这张图被新模型覆盖过，而不是只在本批次的提示里闪一下
+    assert "已被 yolo11m.pt 覆盖" in tooltip
+    assert "yolo11s.pt" in tooltip
     assert "yolo11m.pt" in window.list_widget.item(0).toolTip()
 
 

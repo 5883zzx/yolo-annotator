@@ -58,7 +58,7 @@ curl.exe --ssl-no-revoke -L -o yolo11s.pt https://github.com/ultralytics/assets/
 
 - 「模型」下拉默认 `yolo11s.pt`，可以填 `yolo11m.pt`，也可以点「浏览…」选本地任意 `.pt`。
   类别名直接来自权重自带的 `names`，换杂草专用权重不用改代码。
-- 「设备」默认 `auto`：只有检测到可用 CUDA 且 0 号卡显存不低于 3 GB 时才用 GPU，
+- 「设备」默认 `auto`：只有检测到可用 CUDA 且 0 号卡显存不低于 3 GiB 时才用 GPU，
   否则自动回落到 CPU；推理途中 GPU 报 CUDA 错误也会换 CPU 重试一次，不会中断整批。
   也可以直接选 `cpu` 强制用 CPU，或选 `0` 指定 GPU。
 - 每张图的草稿会记录本次使用的模型、置信度与推理尺寸，列表悬停可看。

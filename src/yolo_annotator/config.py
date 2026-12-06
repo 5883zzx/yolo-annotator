@@ -10,8 +10,15 @@ APP_NAME = "yolo-annotator"
 # 导入支持的图片后缀（比较时统一小写）
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png")
 
-# 预训练权重候选，界面上作为下拉项；也接受任意自定义路径
-MODEL_PRESETS = ("yolo11n.pt", "yolo11s.pt", "yolo11m.pt")
+# 官方预训练权重（用于首次下载失败时给出下载地址）；界面下拉只放常用的三个
+OFFICIAL_WEIGHTS = (
+    "yolo11n.pt",
+    "yolo11s.pt",
+    "yolo11m.pt",
+    "yolo11l.pt",
+    "yolo11x.pt",
+)
+MODEL_PRESETS = OFFICIAL_WEIGHTS[:3]
 DEFAULT_MODEL = "yolo11s.pt"
 
 # 推理预设

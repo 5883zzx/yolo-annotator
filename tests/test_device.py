@@ -26,7 +26,7 @@ def test_auto_with_a_small_gpu_falls_back_to_cpu():
     assert choice.fell_back is True
     assert "显存" in choice.reason
     # 阈值是可解释的，不是拍脑袋的魔法数字
-    assert f"{2 * GB / GB:.1f} GB" in choice.reason
+    assert f"{2 * GB / GB:.1f} GiB" in choice.reason
 
 
 def test_auto_with_enough_vram_uses_gpu_zero():
@@ -35,15 +35,26 @@ def test_auto_with_enough_vram_uses_gpu_zero():
     assert choice.device == "0"
     assert choice.fell_back is False
     assert "GPU 0" in choice.reason
-    assert "8.0 GB" in choice.reason
+    assert "8.0 GiB" in choice.reason
 
 
 def test_auto_with_unknown_vram_still_uses_the_gpu():
     """读不出显存时不该把一张可用的卡白白丢掉。"""
-    choice = choose_device("auto", cuda_available=True, total_memory_bytes=None)
+    for unknown in (None, 0):
+        choice = choose_device("auto", cuda_available=True, total_memory_bytes=unknown)
 
-    assert choice.device == "0"
-    assert choice.fell_back is False
+        assert choice.device == "0", unknown
+        assert choice.fell_back is False, unknown
+
+
+def test_is_auto_accepts_only_the_auto_spellings():
+    from yolo_annotator.device import is_auto
+
+    assert is_auto("auto")
+    assert is_auto(" AUTO ")
+    assert is_auto(None)
+    assert not is_auto("cpu")
+    assert not is_auto("0")
 
 
 def test_forced_cpu_stays_cpu_even_with_a_big_gpu():
