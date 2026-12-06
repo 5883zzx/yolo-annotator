@@ -45,7 +45,7 @@ from ..detector import Detector, weights_problem
 from ..draft import DraftStore
 from ..imageio import ImageLoadError, load_bgr
 from ..models import Box, ImageItem, ImageStatus
-from ..paths import AnnotationPaths, list_images, resolve
+from ..paths import AnnotationPaths, fallback_for, list_images, resolve
 from ..review import save_review
 from ..status import derive_status, stats_text
 from .image_view import ImageView
@@ -101,6 +101,9 @@ class MainWindow(QMainWindow):
         outer.addWidget(splitter, 1)
 
         self.setCentralWidget(central)
+        self._path_label = QLabel("输出：未打开目录")
+        self._path_label.setStyleSheet("color: #6b7280;")
+        self.statusBar().addPermanentWidget(self._path_label)
         self._stats_label = QLabel("尚未导入图片")
         self.statusBar().addPermanentWidget(self._stats_label)
 
@@ -281,9 +284,26 @@ class MainWindow(QMainWindow):
         self.list_widget.blockSignals(False)
 
         self.setWindowTitle(f"{APP_NAME} — {folder.name}")
+        self._update_path_label()
         self._report_open_notes()
         self._refresh_stats()
         self._goto(0)
+
+    def _update_path_label(self) -> None:
+        """状态栏常驻的输出落点：回落之后不能只靠一条 15 秒后消失的提示。"""
+        if self._paths is None:
+            self._path_label.setText("输出：未打开目录")
+            self._path_label.setToolTip("")
+            return
+        if self._paths.fell_back:
+            self._path_label.setText(f"输出（回退）：{self._paths.root}")
+            self._path_label.setToolTip(
+                f"图片目录不可写，标注与草稿回落到：{self._paths.root}\n"
+                f"原始图片目录：{self._paths.image_dir}"
+            )
+            return
+        self._path_label.setText("输出：图片目录（labels/ 与 .annotator/）")
+        self._path_label.setToolTip(str(self._paths.labels_dir.parent))
 
     def _report_open_notes(self) -> None:
         """打开目录后如实交代：草稿自救过什么、输出是否回落过。"""
@@ -291,7 +311,7 @@ class MainWindow(QMainWindow):
         if self._store is not None and self._store.recovery is not None:
             notes.append(self._store.recovery.describe())
         if self._paths is not None and self._paths.fell_back:
-            notes.append(f"图片目录不可写，标注与草稿已回落到 {self._paths.root}")
+            notes.append(self._paths.describe_output())
         if notes:
             self.statusBar().showMessage("。".join(notes), 15000)
 
@@ -322,8 +342,7 @@ class MainWindow(QMainWindow):
         assert self._store is not None and self._paths is not None
         entry = self._store.get(item.rel)
         item.entry = entry
-        has_txt = self._paths.label_file(item.path).exists()
-        item.status = derive_status(entry, has_txt)
+        item.status = derive_status(entry, self._paths.has_label(item.path))
 
     def _refresh_stats(self) -> None:
         self._stats_label.setText(stats_text(self._items))
@@ -510,18 +529,64 @@ class MainWindow(QMainWindow):
         self._save_draft()
 
     def _save_draft(self) -> bool:
-        """把草稿写到磁盘；失败时提示并返回 False，改动只留在内存里。"""
+        """把草稿写到磁盘；目录不可写时整体切到回落位置再写。
+
+        返回 False 只表示"内存里的改动现在写不出去"，界面会明说。
+        """
         if self._store is None:
             return False
         try:
             self._store.save()
         except OSError as exc:
+            if self._fall_back():
+                return True
             QMessageBox.warning(
                 self,
                 "草稿写入失败",
                 f"这次修改暂时只留在内存里，退出应用会丢失：{exc}",
             )
             return False
+        return True
+
+    def _fall_back(self) -> bool:
+        """目录写着写着不可写了：整体换到本机回落目录，旧产出仍按只读来源读。
+
+        先把内存里的草稿真正写进新位置，再切 _paths；任何一步失败都保持原状，
+        让调用方如实提示"只留在内存里"，而不是让人以为已经保住了。
+        """
+        if self._paths is None or self._paths.fell_back or self._store is None:
+            return False
+        try:
+            new_paths = fallback_for(self._paths)
+        except OSError as exc:
+            QMessageBox.warning(
+                self,
+                "无法回落到本机目录",
+                f"图片目录不可写，替代位置也建不出来，改动暂时只在内存里：{exc}",
+            )
+            return False
+
+        old_path = self._store.path
+        self._store.path = new_paths.draft_file
+        try:
+            self._store.save()
+        except OSError as exc:
+            self._store.path = old_path
+            QMessageBox.warning(
+                self,
+                "无法回落到本机目录",
+                f"草稿写不进 {new_paths.root}，改动暂时只在内存里：{exc}",
+            )
+            return False
+
+        self._paths = new_paths
+        # 旧的 labels/ 仍算数，新的写入位置优先；状态按新的落点重新推导。
+        for item in self._items:
+            self._apply_status(item)
+            self._format_status_only(item)
+        self._refresh_stats()
+        self._update_path_label()
+        self.statusBar().showMessage(f"图片目录不可写，已切换到 {new_paths.root}", 15000)
         return True
 
     # ------------------------------------------------------------- 保存
@@ -533,24 +598,40 @@ class MainWindow(QMainWindow):
         if width <= 0 or height <= 0:
             QMessageBox.warning(self, "无法保存", "当前图片没有正确加载，先换一张再回来。")
             return False
+        was_fallback = self._paths.fell_back
         try:
             label_file = save_review(
                 self._paths, self._store, item.path, item.rel, self._boxes, width, height
             )
         except OSError as exc:
-            QMessageBox.warning(
-                self,
-                "保存失败",
-                f"txt 或草稿没写进去，改动暂时只留在内存里：{exc}",
-            )
-            return False
+            if not self._fall_back():
+                QMessageBox.warning(
+                    self,
+                    "保存失败",
+                    f"txt 或草稿没写进去，改动暂时只留在内存里：{exc}",
+                )
+                return False
+            try:
+                label_file = save_review(
+                    self._paths, self._store, item.path, item.rel, self._boxes, width, height
+                )
+            except OSError as retry_exc:
+                QMessageBox.warning(
+                    self,
+                    "保存失败",
+                    f"txt 或草稿没写进去，改动暂时只留在内存里：{retry_exc}",
+                )
+                return False
         item.entry = self._store.get(item.rel)
         item.dirty = False
         item.status = ImageStatus.SAVED
         self._format_status_only(item)
         self._dirty = False
         self._refresh_stats()
-        self.statusBar().showMessage(f"已保存 {label_file.name}（{len(self._boxes)} 个框）", 4000)
+        message = f"已保存 {label_file.name}（{len(self._boxes)} 个框）"
+        if not was_fallback and self._paths.fell_back:
+            message += f"；图片目录不可写，已回退到 {self._paths.root}"
+        self.statusBar().showMessage(message, 6000)
         if advance:
             if self._index + 1 < len(self._items):
                 self._goto(self._index + 1)
