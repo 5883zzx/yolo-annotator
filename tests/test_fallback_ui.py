@@ -209,3 +209,29 @@ def test_delete_that_triggers_fallback_says_where_output_went(
     assert window._items[0].status is ImageStatus.EDITED
     # 本测试故意留着未保存修改；关窗时的"还有未保存的修改"对话框会阻塞离屏测试。
     window._dirty = False
+
+def test_closing_with_an_unwritable_folder_saves_draft_to_fallback(
+    make_window, folder, tmp_path, monkeypatch
+):
+    window = make_window()
+    window._open_folder(folder)
+    assert window._paths.fell_back is False
+    window._dirty = False
+
+    monkeypatch.setattr(paths_mod, "local_app_data_dir", lambda: tmp_path / "local")
+    real_save = DraftStore.save
+    attempts = {"n": 0}
+
+    def flaky_save(store):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise OSError("拒绝访问：图片目录变成只读")
+        return real_save(store)
+
+    monkeypatch.setattr(DraftStore, "save", flaky_save)
+
+    window.close()
+
+    assert attempts["n"] == 2
+    assert window._paths.fell_back is True
+    assert window._paths.draft_file.is_file()

@@ -851,5 +851,7 @@ class MainWindow(QMainWindow):
             try:
                 self._store.save()
             except OSError:
-                pass
+                # 退出前最后一次落盘失败也要救：搬到回落位置；救不了时
+                # _fall_back 会明确说"改动只在内存里"，不能静默吞掉。
+                self._fall_back()
         event.accept()
