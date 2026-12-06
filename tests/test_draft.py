@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from yolo_annotator.draft import DraftStore
 from yolo_annotator.models import Box
@@ -91,4 +92,121 @@ def test_save_is_atomic_and_leaves_no_tmp(tmp_path):
     store.set_prediction("a.jpg", [box()], 10, 10, "m", 0.25, 640)
     store.save()
     assert json.loads(path.read_text(encoding="utf-8"))["version"] == 1
+    assert list(tmp_path.glob("*.tmp")) == []
+
+# ---------------------------------------------------------------- 坏草稿自愈
+# "草稿被改坏"不止是 JSON 语法错：手改、半截写入、格式迁移都可能留下
+# 「能解析但形状不对」的内容，同样不能让人丢掉整批进度或让界面崩掉。
+
+
+def test_valid_json_with_a_wrong_shape_is_treated_as_corrupt(tmp_path):
+    for payload in ('[1, 2, 3]', '"just a string"', "42", '{"images": [1, 2]}'):
+        path = tmp_path / f"drafts-{abs(hash(payload))}.json"
+        path.write_text(payload, encoding="utf-8")
+        store = DraftStore.load(path)
+        assert store.images == {}, payload
+        assert store.recovered is not None, payload
+        assert store.recovered.backup is not None, payload
+        assert store.recovered.backup.exists(), payload
+
+
+def test_unreadable_entries_are_dropped_and_counted_not_fatal(tmp_path):
+    path = tmp_path / "drafts.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "images": {
+                    "good.jpg": {"w": 10, "h": 10, "boxes": []},
+                    "string.jpg": "oops",
+                    "list.jpg": [1, 2, 3],
+                    "bad_number.jpg": {"w": "不是数字"},
+                    "bad_boxes.jpg": {"boxes": [{"cls": 0, "xyxy": "bad"}]},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    store = DraftStore.load(path)
+
+    assert list(store.images) == ["good.jpg"]
+    assert store.recovered is not None
+    assert store.recovered.dropped_entries == 4
+    assert store.recovered.backup is None
+
+
+def test_a_healthy_draft_reports_no_recovery(tmp_path):
+    path = tmp_path / "drafts.json"
+    store = DraftStore.load(path)
+    store.set_prediction("a.jpg", [box()], 10, 10, "m", 0.25, 640)
+    store.save()
+
+    reloaded = DraftStore.load(path)
+    assert reloaded.recovered is None
+    assert list(reloaded.images) == ["a.jpg"]
+
+
+def test_backup_name_carries_a_readable_timestamp(tmp_path):
+    path = tmp_path / "drafts.json"
+    path.write_text("{ broken", encoding="utf-8")
+
+    store = DraftStore.load(path)
+
+    backup = store.recovered.backup
+    assert re.fullmatch(r"drafts\.json\.bak-\d{8}-\d{6}", backup.name), backup.name
+
+
+def test_a_new_backup_never_overwrites_an_earlier_one(tmp_path, monkeypatch):
+    from yolo_annotator import draft as draft_module
+
+    monkeypatch.setattr(draft_module.time, "strftime", lambda _fmt: "20260101-000000")
+    earlier = tmp_path / "drafts.json.bak-20260101-000000"
+    earlier.write_text("上一份备份，别动它", encoding="utf-8")
+    path = tmp_path / "drafts.json"
+    path.write_text("{ broken", encoding="utf-8")
+
+    store = DraftStore.load(path)
+
+    assert earlier.read_text(encoding="utf-8") == "上一份备份，别动它"
+    assert store.recovered.backup != earlier
+    assert store.recovered.backup.exists()
+
+
+def test_recovery_description_names_the_backup_for_the_user(tmp_path):
+    path = tmp_path / "drafts.json"
+    path.write_text("{ broken", encoding="utf-8")
+
+    store = DraftStore.load(path)
+    text = store.recovered.describe()
+
+    assert store.recovered.backup.name in text
+    assert "草稿" in text
+
+
+def test_partially_written_draft_from_a_killed_process_is_unreadable_but_harmless(tmp_path):
+    """强杀进程只可能留下半截文件（写入走 tmp + os.replace），读到它就是坏草稿。"""
+    path = tmp_path / "drafts.json"
+    path.write_text('{"version": 1, "images": {"a.jpg": {"w": 10', encoding="utf-8")
+
+    store = DraftStore.load(path)
+    assert store.images == {}
+    assert store.recovered.backup is not None
+
+
+def test_leftover_tmp_from_a_killed_run_does_not_break_loading_or_saving(tmp_path):
+    path = tmp_path / "drafts.json"
+    store = DraftStore.load(path)
+    store.set_prediction("a.jpg", [box()], 10, 10, "m", 0.25, 640)
+    store.save()
+    leftover = path.with_name(path.name + ".tmp")
+    leftover.write_text('{"images": {"half', encoding="utf-8")  # 被杀时留下的半截
+
+    reloaded = DraftStore.load(path)
+    assert list(reloaded.images) == ["a.jpg"]
+
+    reloaded.set_prediction("b.jpg", [], 10, 10, "m", 0.25, 640)
+    reloaded.save()
+
+    assert list(DraftStore.load(path).images) == ["a.jpg", "b.jpg"]
     assert list(tmp_path.glob("*.tmp")) == []

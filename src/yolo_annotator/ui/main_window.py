@@ -281,10 +281,19 @@ class MainWindow(QMainWindow):
         self.list_widget.blockSignals(False)
 
         self.setWindowTitle(f"{APP_NAME} — {folder.name}")
-        if self._paths.fell_back:
-            self.statusBar().showMessage(f"图片目录不可写，标注与草稿已回落到 {self._paths.root}", 15000)
+        self._report_open_notes()
         self._refresh_stats()
         self._goto(0)
+
+    def _report_open_notes(self) -> None:
+        """打开目录后如实交代：草稿自救过什么、输出是否回落过。"""
+        notes: list[str] = []
+        if self._store is not None and self._store.recovered is not None:
+            notes.append(self._store.recovered.describe())
+        if self._paths is not None and self._paths.fell_back:
+            notes.append(f"图片目录不可写，标注与草稿已回落到 {self._paths.root}")
+        if notes:
+            self.statusBar().showMessage("。".join(notes), 15000)
 
     # ------------------------------------------------------------- 列表
     @staticmethod

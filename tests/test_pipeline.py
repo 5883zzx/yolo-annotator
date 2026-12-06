@@ -101,3 +101,62 @@ def test_stopped_batch_leaves_only_processed_images_on_disk(tmp_path):
     assert summary.stopped is True and summary.done == 2
     assert sorted(DraftStore.load(store.path).images) == ["0.jpg", "1.jpg"]
 
+
+# ---------------------------------------------------------------- 重跑守卫
+def test_force_rerun_overwrites_and_clears_the_hand_edited_mark(tmp_path):
+    """勾了「强制重跑」才覆盖；覆盖后这张图不再算已人工修改。"""
+    store = DraftStore.load(tmp_path / "drafts.json")
+    store.set_prediction("a.jpg", [Box(cls_id=0, name="old", conf=0.9, xyxy=(0, 0, 5, 5))], 10, 10, "m", 0.25, 640)
+    store.set_boxes("a.jpg", [], 10, 10)
+    store.mark_edited("a.jpg")
+
+    summary = run_batch([(tmp_path / "a.jpg", "a.jpg")], fake_detect, store, force=True)
+
+    assert (summary.done, summary.skipped) == (1, 0)
+    entry = DraftStore.load(store.path).get("a.jpg")
+    assert entry is not None
+    assert entry.edited is False
+    assert [b.name for b in entry.boxes] == ["carrot"]
+    assert store.is_edited("a.jpg") is False
+
+
+def test_skipping_an_edited_image_leaves_its_boxes_untouched(tmp_path):
+    """被跳过的图不是"重跑后没框"，它的删除成果必须原样留在草稿里。"""
+    store = DraftStore.load(tmp_path / "drafts.json")
+    kept = Box(cls_id=1, name="kept", conf=0.8, xyxy=(1, 1, 4, 4))
+    store.set_prediction("a.jpg", [kept], 10, 10, "m", 0.25, 640)
+    store.set_boxes("a.jpg", [kept], 10, 10)
+    store.mark_edited("a.jpg")
+
+    summary = run_batch([(tmp_path / "a.jpg", "a.jpg")], fake_detect, store)
+
+    assert (summary.skipped, summary.done) == (1, 0)
+    entry = DraftStore.load(store.path).get("a.jpg")
+    assert entry is not None
+    assert [b.name for b in entry.boxes] == ["kept"]
+    assert entry.edited is True
+
+
+def test_skip_count_includes_only_edited_images(tmp_path):
+    store = DraftStore.load(tmp_path / "drafts.json")
+    store.set_prediction("edited.jpg", [], 10, 10, "m", 0.25, 640)
+    store.mark_edited("edited.jpg")
+    store.set_prediction("fresh.jpg", [], 10, 10, "m", 0.25, 640)
+    items = [(tmp_path / "edited.jpg", "edited.jpg"), (tmp_path / "fresh.jpg", "fresh.jpg")]
+
+    summary = run_batch(items, fake_detect, store)
+
+    assert (summary.skipped, summary.done, summary.total) == (1, 1, 2)
+
+
+def test_skip_event_is_announced_with_a_reason(tmp_path):
+    """进度回调要为被跳过的图给出原因，界面才能显示"已人工修改，跳过"。"""
+    store = DraftStore.load(tmp_path / "drafts.json")
+    store.set_prediction("a.jpg", [], 10, 10, "m", 0.25, 640)
+    store.mark_edited("a.jpg")
+    events = []
+
+    run_batch([(tmp_path / "a.jpg", "a.jpg")], fake_detect, store, on_progress=lambda *a: events.append(a))
+
+    assert [e[3] for e in events] == ["skipped"]
+    assert "人工修改" in events[0][4]
