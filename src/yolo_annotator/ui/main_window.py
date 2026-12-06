@@ -351,19 +351,32 @@ class MainWindow(QMainWindow):
         self._goto(target, prompt=False)
 
     def _confirm_discard(self) -> bool:
-        """当前图有未保存的删除操作时拦一下。返回 True 表示可以继续。"""
+        """当前图有未保存的删除操作时拦一下。返回 True 表示可以继续。
+
+        删除发生时已经写进草稿，所以「暂不保存」只是不写 txt，草稿里的改动保留；
+        真正会丢改动的是「留下」（取消），此时图片不切换、草稿不变。
+        """
         if not self._dirty:
             return True
-        answer = QMessageBox.question(
-            self,
+        current = self._current_item()
+        name = current.name if current is not None else ""
+        box = QMessageBox(
+            QMessageBox.Question,
             "还有未保存的修改",
-            f"{self._current_item().name if self._current_item() else ''} 删过框但还没保存，保存吗？",
+            f"{name} 删过框，还没写入 txt。",
             QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
-            QMessageBox.Save,
+            self,
         )
-        if answer == QMessageBox.Save:
+        box.setInformativeText("暂不保存也会保留在草稿里，稍后仍可保存。")
+        box.button(QMessageBox.Save).setText("保存并继续")
+        box.button(QMessageBox.Discard).setText("暂不保存")
+        box.button(QMessageBox.Cancel).setText("留下")
+        box.setDefaultButton(QMessageBox.Save)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is box.button(QMessageBox.Save):
             return self._save_current(advance=False)
-        if answer == QMessageBox.Discard:
+        if clicked is box.button(QMessageBox.Discard):
             self._dirty = False
             return True
         return False
@@ -466,9 +479,30 @@ class MainWindow(QMainWindow):
         item.dirty = True
         self._dirty = True
         item.status = ImageStatus.EDITED
+        self._persist_edit(item)
         self._format_status_only(item)
         self.statusBar().showMessage(message, 3000)
         self._refresh_stats()
+
+    def _persist_edit(self, item: ImageItem) -> None:
+        """删除即写草稿：剩余框与 edited 标记必须扛得住退出/断电。
+
+        只写草稿，不写 labels/*.txt；txt 仍然只在「保存」时落盘。
+        """
+        if self._store is None:
+            return
+        width, height = self._size
+        self._store.set_boxes(item.rel, self._boxes, width, height)
+        self._store.mark_edited(item.rel)
+        try:
+            self._store.save()
+        except OSError as exc:
+            QMessageBox.warning(
+                self,
+                "草稿写入失败",
+                f"这次删除暂时只留在内存里，退出应用会丢失：{exc}",
+            )
+        item.entry = self._store.get(item.rel)
 
     # ------------------------------------------------------------- 保存
     def _save_current(self, advance: bool) -> bool:

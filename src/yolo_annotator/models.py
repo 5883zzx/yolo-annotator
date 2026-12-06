@@ -94,6 +94,19 @@ class Box:
         )
 
 
+def hit_test(boxes: list[Box], x: float, y: float) -> int:
+    """返回坐标 (x, y) 命中的框序号；没命中返回 -1。
+
+    重叠时选面积最小的那个：审核要删的通常是被大框包住的小误检，
+    如果按列表顺序或面积最大的来，大框会把小框彻底挡住。
+    """
+    best, best_area = -1, float("inf")
+    for index, box in enumerate(boxes):
+        if box.contains(x, y) and box.area < best_area:
+            best, best_area = index, box.area
+    return best
+
+
 @dataclass
 class ImageEntry:
     """草稿里一张图的记录。"""

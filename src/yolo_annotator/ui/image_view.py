@@ -11,7 +11,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene, QGraphicsView
 
-from ..models import Box
+from ..models import Box, hit_test
 
 BOX_COLOR = QColor(80, 220, 120)
 SELECTED_COLOR = QColor(255, 200, 40)
@@ -101,20 +101,12 @@ class ImageView(QGraphicsView):
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.LeftButton and self._pixmap_item is not None:
             scene_pos = self.mapToScene(event.position().toPoint())
-            hit = self._hit_test(scene_pos.x(), scene_pos.y())
+            hit = hit_test(self._boxes, scene_pos.x(), scene_pos.y())
             self.select(hit)
             self.boxClicked.emit(hit)
             event.accept()
             return
         super().mousePressEvent(event)
-
-    def _hit_test(self, x: float, y: float) -> int:
-        """重叠时选面积最小的那个，否则大框会把小框彻底挡住。"""
-        best, best_area = -1, float("inf")
-        for index, box in enumerate(self._boxes):
-            if box.contains(x, y) and box.area < best_area:
-                best, best_area = index, box.area
-        return best
 
     # ---------- 绘制 ----------
     def drawForeground(self, painter: QPainter, rect) -> None:  # noqa: N802
