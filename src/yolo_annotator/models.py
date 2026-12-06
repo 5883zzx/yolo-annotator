@@ -86,6 +86,9 @@ class Box:
     @classmethod
     def from_dict(cls, data: dict) -> "Box":
         xyxy = tuple(float(v) for v in data["xyxy"])
+        if len(xyxy) != 4:
+            # 坐标不足四个数就别收进来：否则要等到画框时才崩，那时人已经在审核了
+            raise ValueError(f"框坐标必须是 4 个数，拿到 {len(xyxy)} 个：{xyxy}")
         return cls(
             cls_id=int(data["cls"]),
             name=str(data.get("name", data["cls"])),

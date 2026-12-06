@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-import cv2
-import numpy as np
 import pytest
 
 from yolo_annotator.ui import main_window as mw
@@ -15,15 +13,8 @@ from yolo_annotator.ui import main_window as mw
 IMAGE_COUNT = 6
 
 
-def write_png(path, width: int = 16, height: int = 12) -> None:
-    """写一张真图片。走 imencode+tofile，避开 cv2 在中文/空格路径上的窄字符 API。"""
-    ok, buffer = cv2.imencode(".png", np.zeros((height, width, 3), np.uint8))
-    assert ok
-    buffer.tofile(str(path))
-
-
 @pytest.fixture
-def images(tmp_path):
+def images(tmp_path, write_png):
     folder = tmp_path / "杂草 图片"
     folder.mkdir()
     for index in range(IMAGE_COUNT):
@@ -49,13 +40,10 @@ class DecodeCounter:
 
 
 @pytest.fixture
-def window(qapp, images):
-    widget = mw.MainWindow()
+def window(make_window, images):
+    widget = make_window()
     widget._open_folder(images)
-    yield widget
-    widget.close()
-    widget.deleteLater()
-    qapp.processEvents()
+    return widget
 
 
 def test_importing_a_folder_shows_every_image(window):
@@ -98,7 +86,7 @@ def test_the_most_recent_images_stay_decoded(window, monkeypatch):
     assert len(counter.paths) == decoded_before
 
 
-def test_reopening_a_folder_drops_the_old_decoded_images(window, tmp_path, monkeypatch):
+def test_reopening_a_folder_drops_the_old_decoded_images(window, tmp_path, monkeypatch, write_png):
     other = tmp_path / "另一批"
     other.mkdir()
     write_png(other / "only.png")

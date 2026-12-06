@@ -4,18 +4,24 @@
 进程被杀或断电都不会留下半个文件。读取遇到坏文件时先备份成带时间戳的 .bak，
 再从空草稿开始，绝不因为一份坏草稿让人丢掉整个目录的进度。
 
-"坏"不止是 JSON 语法错：手改、格式迁移、半截写入都可能留下能解析但形状
-不对的内容。这里把三种情况一视同仁 —— 整个文件不像草稿就备份并从空开始，
-个别记录读不出来就丢掉那几条并计数，两种情况都会记进 `recovered`，
-让界面能如实交代，而不是静默清空。
+"坏"有三种，别混为一谈：
+- 整份文件不像草稿（语法错、手改成数组、images 不是对象）→ 备份后从空草稿继续
+- 个别记录读不出来（值不是对象、字段类型不对、坐标不足四个数）→ 只丢那几条，
+  其余照用，并且同样备份原文件 —— 丢掉的那几条还在备份里
+- 文件根本打不开（被占用、没权限）→ 这不叫损坏，别把可能还好的文件搬走，
+  如实报"打不开"，原文件原地不动
+
+每种情况都记进 `recovery`，界面据此如实交代。静默清空和崩溃一样糟。
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import time
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
 from .models import Box, ImageEntry
@@ -23,26 +29,44 @@ from .models import Box, ImageEntry
 DRAFT_VERSION = 1
 
 
+class RecoveryReason(str, Enum):
+    """草稿为什么需要自救。"""
+
+    BROKEN_FILE = "broken_file"   # 整份文件不像草稿
+    BAD_ENTRIES = "bad_entries"   # 个别记录读不出来
+    UNREADABLE = "unreadable"     # 读文件本身失败：占用、权限
+
+
 @dataclass(frozen=True)
 class DraftRecovery:
-    """一次"草稿自救"的现场：备份去哪了、丢了几条记录。"""
+    """一次草稿自救的现场：为什么自救、备份落在哪、丢了几条。"""
 
+    reason: RecoveryReason
     backup: Path | None = None
     dropped_entries: int = 0
 
     def describe(self) -> str:
         """给人看的一句话；界面直接拿去显示。"""
-        parts: list[str] = []
-        if self.backup is not None:
-            parts.append(f"草稿损坏，原文件已备份为 {self.backup.name}，已从空草稿继续")
-        if self.dropped_entries:
-            parts.append(f"草稿里有 {self.dropped_entries} 条记录读不出来，已跳过")
-        return "；".join(parts)
+        if self.reason is RecoveryReason.UNREADABLE:
+            return "草稿这次打不开（可能被占用或没有权限），本次从空草稿开始，原文件没有动"
+        if self.reason is RecoveryReason.BROKEN_FILE:
+            kept = (
+                f"原文件已备份为 {self.backup.name}"
+                if self.backup is not None
+                else "原文件没能备份，保持不动"
+            )
+            return f"草稿损坏，{kept}，已从空草稿继续"
+        kept = (
+            f"原文件已备份为 {self.backup.name}"
+            if self.backup is not None
+            else "原文件没能备份"
+        )
+        return f"草稿里有 {self.dropped_entries} 条记录读不出来，已跳过（{kept}）"
 
 
-def _backup_path(path: Path) -> Path:
+def _backup_path(path: Path, stamp: str | None = None) -> Path:
     """带可读时间戳的备份名；同一秒里再坏一次也不覆盖上一份。"""
-    stamp = time.strftime("%Y%m%d-%H%M%S")
+    stamp = stamp or time.strftime("%Y%m%d-%H%M%S")
     candidate = path.with_name(f"{path.name}.bak-{stamp}")
     counter = 2
     while candidate.exists():
@@ -51,16 +75,26 @@ def _backup_path(path: Path) -> Path:
     return candidate
 
 
+def _backup_copy(path: Path) -> Path | None:
+    """复制一份原文件当证据。失败返回 None —— 宁可不搬，也不能没有证据就覆盖。"""
+    backup = _backup_path(path)
+    try:
+        shutil.copyfile(path, backup)
+    except OSError:
+        return None
+    return backup
+
+
 class DraftStore:
     def __init__(
         self,
         path: Path,
         images: dict[str, ImageEntry] | None = None,
-        recovered: DraftRecovery | None = None,
+        recovery: DraftRecovery | None = None,
     ):
         self.path = Path(path)
         self.images: dict[str, ImageEntry] = images or {}
-        self.recovered = recovered
+        self.recovery = recovery
 
     # ---------- 读写 ----------
     @classmethod
@@ -69,13 +103,20 @@ class DraftStore:
         if not path.exists():
             return cls(path)
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            return cls(path, recovery=DraftRecovery(RecoveryReason.UNREADABLE))
+        except UnicodeDecodeError:
+            return cls._from_broken_file(path)
+        try:
+            raw = json.loads(text)
+        except ValueError:
             return cls._from_broken_file(path)
         if not isinstance(raw, dict):
             return cls._from_broken_file(path)
-        records = raw.get("images") or {}
-        if not isinstance(records, dict):
+
+        records = cls._image_records(path, raw)
+        if records is None:
             return cls._from_broken_file(path)
 
         images: dict[str, ImageEntry] = {}
@@ -83,22 +124,43 @@ class DraftStore:
         for rel, data in records.items():
             try:
                 images[str(rel)] = ImageEntry.from_dict(str(rel), data)
-            except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+            except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
                 # 单条记录坏掉不该让整批进度和界面陪葬；只吞"数据形状不对"
                 # 这一类异常，系统级错误（内存、中断）仍然往上抛。
                 dropped += 1
-        recovery = DraftRecovery(dropped_entries=dropped) if dropped else None
-        return cls(path, images, recovery)
+        if not dropped:
+            return cls(path, images)
+
+        # 丢掉的那几条也要留下证据，否则下次 save 就把它们永久覆盖了
+        return cls(
+            path,
+            images,
+            DraftRecovery(RecoveryReason.BAD_ENTRIES, _backup_copy(path), dropped),
+        )
+
+    @staticmethod
+    def _image_records(path: Path, raw: dict) -> dict | None:
+        """取出逐图记录。返回 None 表示形状坏到没法用，交给坏文件流程。
+
+        没有 images 字段（或为 null）就当空草稿：里面没有任何一条记录，
+        备份它并不会救回什么，说成"损坏"反而误导人。
+        """
+        if "images" not in raw or raw["images"] is None:
+            return {}
+        records = raw["images"]
+        return records if isinstance(records, dict) else None
 
     @classmethod
     def _from_broken_file(cls, path: Path) -> "DraftStore":
         """整份草稿不像草稿：备份（尽力而为）后从空草稿继续。"""
-        backup = _backup_path(path)
-        try:
-            path.replace(backup)
-        except OSError:
-            backup = None
-        return cls(path, recovered=DraftRecovery(backup=backup))
+        backup = _backup_copy(path)
+        if backup is not None:
+            # 证据已经在备份里，把坏文件挪开，免得每次打开都再"自救"一遍
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        return cls(path, recovery=DraftRecovery(RecoveryReason.BROKEN_FILE, backup))
 
     def save(self) -> None:
         payload = {
@@ -113,7 +175,6 @@ class DraftStore:
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, self.path)
-
     # ---------- 查询 ----------
     def get(self, rel: str) -> ImageEntry | None:
         return self.images.get(rel)

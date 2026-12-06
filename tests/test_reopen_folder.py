@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-import cv2
-import numpy as np
 import pytest
 
 from yolo_annotator.draft import DraftStore
@@ -15,15 +13,8 @@ from yolo_annotator.models import Box, ImageStatus
 from yolo_annotator.paths import resolve
 from yolo_annotator.pipeline import BatchSummary
 from yolo_annotator.status import stats_text
-from yolo_annotator.ui import main_window as mw
 
 NAMES = ("01 a.png", "02 b.png", "03 c.png")
-
-
-def write_png(path, width: int = 16, height: int = 12) -> None:
-    ok, buffer = cv2.imencode(".png", np.zeros((height, width, 3), np.uint8))
-    assert ok
-    buffer.tofile(str(path))
 
 
 def sample_box() -> Box:
@@ -31,7 +22,7 @@ def sample_box() -> Box:
 
 
 @pytest.fixture
-def folder(tmp_path):
+def folder(tmp_path, write_png):
     folder = tmp_path / "杂草 图片"
     folder.mkdir()
     for name in NAMES:
@@ -40,12 +31,8 @@ def folder(tmp_path):
 
 
 @pytest.fixture
-def window(qapp):
-    widget = mw.MainWindow()
-    yield widget
-    widget.close()
-    widget.deleteLater()
-    qapp.processEvents()
+def window(make_window):
+    return make_window()
 
 
 def seed_draft(folder) -> None:
@@ -60,7 +47,9 @@ def seed_draft(folder) -> None:
     store.save()
 
     paths.labels_dir.mkdir(parents=True, exist_ok=True)
-    paths.label_file(folder / NAMES[0]).write_text("0 0.500000 0.500000 0.400000 0.500000\n", encoding="utf-8")
+    paths.label_file(folder / NAMES[0]).write_text(
+        "0 0.500000 0.500000 0.400000 0.500000\n", encoding="utf-8"
+    )
 
 
 def test_statuses_survive_a_restart_without_running_the_model(window, folder):
@@ -83,7 +72,7 @@ def test_the_hand_edited_boxes_are_readable_again_after_restart(window, folder):
     window._open_folder(folder)
     window._goto(1)
 
-    assert window._boxes == []
+    assert window.view.boxes == []
 
 
 def test_corrupt_draft_still_lets_the_folder_open(window, folder):
@@ -108,12 +97,13 @@ def test_corrupt_draft_is_reported_in_the_status_bar(window, folder):
     assert ".bak-" in message
 
 
-def test_healthily_reopened_folder_says_nothing_about_recovery(window, folder):
+def test_a_folder_that_reads_cleanly_gets_no_warning(window, folder):
     seed_draft(folder)
 
     window._open_folder(folder)
 
-    assert "草稿" not in window.statusBar().currentMessage()
+    assert window.statusBar().currentMessage() == ""
+    assert list(resolve(folder).draft_file.parent.glob("*.bak-*")) == []
 
 
 def test_skipped_count_shows_up_in_the_completion_message(window, folder):

@@ -288,8 +288,8 @@ class MainWindow(QMainWindow):
     def _report_open_notes(self) -> None:
         """打开目录后如实交代：草稿自救过什么、输出是否回落过。"""
         notes: list[str] = []
-        if self._store is not None and self._store.recovered is not None:
-            notes.append(self._store.recovered.describe())
+        if self._store is not None and self._store.recovery is not None:
+            notes.append(self._store.recovery.describe())
         if self._paths is not None and self._paths.fell_back:
             notes.append(f"图片目录不可写，标注与草稿已回落到 {self._paths.root}")
         if notes:
