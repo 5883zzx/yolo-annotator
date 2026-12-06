@@ -79,8 +79,7 @@ def run_batch(
 
         # 先把旧模型名抄出来：set_prediction 改的就是同一个 ImageEntry 对象，
         # 留着引用会在覆盖后再比较，永远相等。
-        existing = store.get(rel)
-        previous_model = existing.model if existing is not None else ""
+        previous_model = store.model_of(rel)
         try:
             boxes, width, height = detect(path)
         except Exception as exc:  # 单张失败不拖垮整批

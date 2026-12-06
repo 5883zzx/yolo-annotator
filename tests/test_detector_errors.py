@@ -50,14 +50,33 @@ def test_a_wrapped_certificate_error_still_counts(tmp_path):
     assert "curl.exe --ssl-no-revoke" in text
 
 
-def test_an_unknown_failure_still_names_the_manual_route(tmp_path):
+def test_a_local_weight_failure_is_not_sent_to_a_download(tmp_path):
+    """本地权重坏了，再让他下载同名官方权重是南辕北辙。"""
     error = ValueError("权重文件损坏")
 
     text = describe_load_failure("weights/my.pt", error, project_root=tmp_path)
 
     assert "weights/my.pt" in text
+    assert "本地" in text
+    assert "项目根目录" not in text
+    assert "浏览" in text
+
+
+def test_a_bundled_weight_failure_still_names_the_download_route(tmp_path):
+    text = describe_load_failure("yolo11s.pt", ValueError("网络不可用"), project_root=tmp_path)
+
     assert "项目根目录" in text
     assert str(tmp_path) in text
+    assert "浏览" in text
+
+
+def test_a_certificate_error_on_a_local_weight_does_not_blame_the_network(tmp_path):
+    error = ssl.SSLCertVerificationError("certificate verify failed")
+
+    text = describe_load_failure("weights/weed.pt", error, project_root=tmp_path)
+
+    assert "本地" in text
+    assert "curl.exe --ssl-no-revoke" not in text
     assert "浏览" in text
 
 
@@ -73,6 +92,9 @@ def test_known_official_weights_get_a_direct_download_url(tmp_path):
 def test_cuda_failures_are_recognized_so_auto_can_retry_on_cpu():
     assert _is_cuda_failure(RuntimeError("CUDA out of memory. Tried to allocate 2 GiB"))
     assert _is_cuda_failure(RuntimeError("CUDA error: no kernel image is available"))
+    # cublas/cufft 这类 CUDA 库错误文案里不一定有 "cuda"，也要能触发回落
+    assert _is_cuda_failure(RuntimeError("CUBLAS_STATUS_ALLOC_FAILED"))
+    assert _is_cuda_failure(RuntimeError("cuFFT error: CUFFT_INTERNAL_ERROR"))
     assert not _is_cuda_failure(ValueError("这张图解不开"))
 
 
@@ -129,3 +151,54 @@ def test_an_explicitly_requested_gpu_is_not_silently_downgraded():
     with pytest.raises(RuntimeError, match="CUDA"):
         detector.detect("whatever.jpg")
     assert detector.device == "0"
+
+
+
+def test_load_uses_the_device_probe_and_keeps_the_reason(monkeypatch):
+    """load() 的接线：探测结果要真的进 choose_device，而不是只测纯函数。"""
+    import sys
+    import types
+
+    from yolo_annotator import detector as detector_module
+
+    monkeypatch.setattr(detector_module, "_torch_available", lambda: True)
+    monkeypatch.setattr(detector_module, "_probe_cuda", lambda: (False, None))
+
+    class FakeYOLO:
+        names = {0: "weed"}
+
+        def __init__(self, weights):
+            self.weights = weights
+
+    monkeypatch.setitem(sys.modules, "ultralytics", types.SimpleNamespace(YOLO=FakeYOLO))
+
+    detector = detector_module.Detector("yolo11s.pt", device="auto")
+    detector.load()
+
+    assert detector.device == "cpu"
+    assert detector.device_fell_back is True
+    assert "GPU" in detector.device_reason
+
+
+def test_load_respects_an_explicit_cpu(monkeypatch):
+    import sys
+    import types
+
+    from yolo_annotator import detector as detector_module
+
+    monkeypatch.setattr(detector_module, "_torch_available", lambda: True)
+    monkeypatch.setattr(detector_module, "_probe_cuda", lambda: (True, 8 * 1024**3))
+
+    class FakeYOLO:
+        names = {0: "weed"}
+
+        def __init__(self, weights):
+            self.weights = weights
+
+    monkeypatch.setitem(sys.modules, "ultralytics", types.SimpleNamespace(YOLO=FakeYOLO))
+
+    detector = detector_module.Detector("yolo11s.pt", device="cpu")
+    detector.load()
+
+    assert detector.device == "cpu"
+    assert detector.device_fell_back is False

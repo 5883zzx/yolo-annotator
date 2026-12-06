@@ -83,3 +83,91 @@ def test_completion_message_shows_the_model_the_device_and_what_it_overwrote(mak
     assert "已强制使用 CPU" in text
     assert "yolo11s.pt" in text
     assert "覆盖" in text
+
+
+
+def test_model_identity_keeps_same_named_custom_weights_apart(tmp_path):
+    """runs/a/best.pt 与 runs/b/best.pt 是两份权重，不能因为同名就算同一个模型。"""
+    from yolo_annotator.detector import model_identity
+
+    first = tmp_path / "runs" / "a" / "best.pt"
+    second = tmp_path / "runs" / "b" / "best.pt"
+    for weight in (first, second):
+        weight.parent.mkdir(parents=True, exist_ok=True)
+        weight.write_bytes(b"x")
+
+    assert model_identity(first) != model_identity(second)
+    assert model_identity("yolo11s.pt") == "yolo11s.pt"
+    assert model_identity(first) == str(first.resolve())
+
+
+class _FakeSignal:
+    def connect(self, _slot) -> None:
+        pass
+
+
+class _FakeWorker:
+    made: list["_FakeWorker"] = []
+
+    def __init__(
+        self, items, detector_factory, store, *, force, conf, imgsz, model_name, parent=None
+    ):
+        self.factory = detector_factory
+        self.model_name = model_name
+        self.conf = conf
+        self.imgsz = imgsz
+        self.force = force
+        for name in ("loading", "progressed", "completed", "crashed", "finished"):
+            setattr(self, name, _FakeSignal())
+        _FakeWorker.made.append(self)
+
+    def start(self) -> None:
+        pass
+
+    def isRunning(self) -> bool:
+        return False
+
+    def deleteLater(self) -> None:
+        pass
+
+
+def test_start_batch_wires_the_chosen_model_and_settings(
+    make_window, tmp_path, write_png, monkeypatch
+):
+    from yolo_annotator.ui import main_window as mw
+
+    folder = _folder(tmp_path, write_png)
+    window = make_window()
+    window._open_folder(folder)
+    weight = tmp_path / "runs" / "weeds" / "best.pt"
+    weight.parent.mkdir(parents=True)
+    weight.write_bytes(b"x")
+
+    created = {}
+
+    class FakeDetector:
+        def __init__(self, weights, *, conf, imgsz, device):
+            created.update(weights=weights, conf=conf, imgsz=imgsz, device=device)
+
+    monkeypatch.setattr(mw, "BatchWorker", _FakeWorker)
+    monkeypatch.setattr(mw, "Detector", FakeDetector)
+    _FakeWorker.made.clear()
+
+    window.model_combo.setCurrentText(str(weight))
+    window.conf_spin.setValue(0.55)
+    window.imgsz_combo.setCurrentText("960")
+    window.device_combo.setCurrentText("cpu")
+    window.force_check.setChecked(True)
+
+    window._start_batch()
+
+    worker = _FakeWorker.made[-1]
+    assert worker.model_name == str(weight.resolve())
+    assert (worker.conf, worker.imgsz, worker.force) == (0.55, 960, True)
+    worker.factory()
+    assert created == {
+        "weights": str(weight),
+        "conf": 0.55,
+        "imgsz": 960,
+        "device": "cpu",
+    }

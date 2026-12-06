@@ -41,7 +41,7 @@ from ..config import (
     IMGSZ_CHOICES,
     MODEL_PRESETS,
 )
-from ..detector import Detector, weights_problem
+from ..detector import Detector, model_identity, weights_problem
 from ..device import MIN_GPU_MEMORY_BYTES
 from ..draft import DraftStore
 from ..imageio import ImageLoadError, load_bgr
@@ -701,7 +701,8 @@ class MainWindow(QMainWindow):
         def make_detector() -> Detector:
             return Detector(model, conf=conf, imgsz=imgsz, device=device)
 
-        model_name = Path(model).name
+        # 草稿里记模型身份而不是只记文件名：两个不同目录的 best.pt 是两份权重。
+        model_name = model_identity(model)
         items = [(item.path, item.rel) for item in self._items]
         worker = BatchWorker(
             items,

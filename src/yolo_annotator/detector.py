@@ -36,6 +36,10 @@ def _torch_available() -> bool:
 
 _OFFICIAL_ASSET_URL = "https://github.com/ultralytics/assets/releases/download/v8.4.0/{name}"
 
+# 权重下载失败时提示「放到项目根目录」，落点必须是仓库根而不是启动时的 CWD
+# （从快捷方式或别的目录启动时 CWD 不是仓库）。
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
 # 证书链不全、代理、Windows schannel 吊销检查，最后都会落成这些字样之一。
 # 这里刻意只收"证书/吊销"字样：TLS 连接被重置之类的普通网络错误不该被说成证书问题。
 _CERT_MARKERS = (
@@ -96,17 +100,49 @@ def _asset_url(name: str) -> str | None:
     return _OFFICIAL_ASSET_URL.format(name=name) if name in OFFICIAL_WEIGHTS else None
 
 
+def _looks_like_local_path(weights: str | os.PathLike[str]) -> bool:
+    """用户给的是文件路径（而不是官方权重名）。"""
+    text = str(weights)
+    separators = {os.sep}
+    if os.altsep:
+        separators.add(os.altsep)
+    return any(sep in text for sep in separators)
+
+
+def model_identity(weights: str | os.PathLike[str]) -> str:
+    """草稿里记录模型身份用的字符串。
+
+    官方权重名（yolo11s.pt）原样保留；本地权重用解析后的绝对路径 ——
+    两个不同目录下的 best.pt 必须被当成两个模型，否则"换模型覆盖"会漏报。
+    """
+    text = str(weights)
+    if _looks_like_local_path(text):
+        return str(Path(text).expanduser().resolve())
+    return Path(text).name
+
+
 def describe_load_failure(
     weights: str | os.PathLike[str],
     exc: BaseException,
     *,
     project_root: str | os.PathLike[str] | None = None,
 ) -> str:
-    """把加载权重时的异常翻译成能照着做的中文提示。"""
-    root = Path(project_root) if project_root is not None else Path.cwd()
+    """把加载权重时的异常翻译成能照着做的中文提示。
+
+    本地权重与在线下载权重的补救办法不同：本地文件再"下载一次同名官方权重"
+    只会把用户带偏，所以按来源分开说。
+    """
+    root = Path(project_root) if project_root is not None else PROJECT_ROOT
     name = Path(str(weights)).name or str(weights)
+    local = _looks_like_local_path(weights)
     detail = f"{type(exc).__name__}: {exc}"
     if _looks_like_certificate_failure(exc):
+        if local:
+            return (
+                f"加载本地权重 {weights} 失败：{detail}\n\n"
+                "错误里带证书/吊销字样，但这是一份本地文件，通常说明文件损坏或与当前"
+                " ultralytics 版本不兼容。请确认 .pt 文件完整，或重新下载后点「浏览…」另选一份。"
+            )
         url = _asset_url(name)
         download = (
             f"   curl.exe --ssl-no-revoke -L -o {name} {url}\n"
@@ -122,6 +158,12 @@ def describe_load_failure(
             f"2) 把 {name} 放到项目根目录：{root}\n"
             "3) 或者点界面上的「浏览…」选择本地 .pt 文件，再开始预标注。"
         )
+    if local:
+        return (
+            f"加载本地权重 {weights} 失败：{detail}\n"
+            "请确认文件完整、是有效的 .pt，且与当前 ultralytics 版本兼容；"
+            "也可以重新下载或点「浏览…」另选一份。"
+        )
     return (
         f"加载权重 {weights} 失败：{detail}\n"
         "首次使用需要联网下载预训练权重。若网络受限，可以手动下载后放到项目根目录"
@@ -129,9 +171,23 @@ def describe_load_failure(
     )
 
 
+# CUDA 生态的错误不一定带 "cuda" 字样（cublas/cufft 等库会自报家门），
+# 运行时回落 CPU 的判定要把这些也算进去。
+_CUDA_MARKERS = (
+    "cuda",
+    "cudnn",
+    "cublas",
+    "cufft",
+    "curand",
+    "nvml",
+    "device-side assert",
+    "no kernel image",
+)
+
+
 def _is_cuda_failure(exc: BaseException) -> bool:
     text = _exception_text(exc).lower()
-    return "cuda" in text or "cudnn" in text
+    return any(marker in text for marker in _CUDA_MARKERS)
 
 
 def weights_problem(weights: str | os.PathLike[str]) -> str | None:

@@ -180,6 +180,11 @@ class DraftStore:
         entry = self.images.get(rel)
         return bool(entry and entry.edited)
 
+    def model_of(self, rel: str) -> str:
+        """这张图上一次预标注用的模型身份；没有记录返回空串。"""
+        entry = self.images.get(rel)
+        return entry.model if entry is not None else ""
+
     # ---------- 写入 ----------
     def set_prediction(
         self,
