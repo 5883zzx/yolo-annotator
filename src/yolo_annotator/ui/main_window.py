@@ -218,7 +218,9 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.save_button)
         layout.addLayout(bar)
 
-        self.hint_label = QLabel("点框选中，Delete 删除；S 保存并下一张；滚轮缩放，双击回正")
+        self.hint_label = QLabel(
+            "点框选中，Delete 删除；S 保存并下一张；滚轮缩放，中键拖动平移，双击回正"
+        )
         self.hint_label.setStyleSheet("color: #6b7280;")
         layout.addWidget(self.hint_label)
         return panel
