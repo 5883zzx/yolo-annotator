@@ -19,8 +19,6 @@ from .models import Box
 DetectFn = Callable[[Path], tuple[list[Box], int, int]]
 ProgressFn = Callable[[int, int, str, str, str], None]
 StopFn = Callable[[], bool]
-# 草稿落盘失败时的救援：把 store 换到可写位置并返回 True；返回 False 表示救不了。
-SaveErrorFn = Callable[[DraftStore], bool]
 
 
 @dataclass
@@ -58,7 +56,6 @@ def run_batch(
     conf: float = 0.0,
     imgsz: int = 0,
     device_note: str = "",
-    on_save_error: SaveErrorFn | None = None,
 ) -> BatchSummary:
     """逐张跑 detect 并写进草稿。
 
@@ -109,26 +106,11 @@ def run_batch(
         _emit(on_progress, index, summary.total, path.name, "done", f"{len(boxes)} 个框")
 
         if flush_every > 0 and since_flush >= flush_every:
-            _flush(store, on_save_error)
+            store.save()
             since_flush = 0
 
-    _flush(store, on_save_error)
+    store.save()
     return summary
-
-
-def _flush(store: DraftStore, on_save_error: SaveErrorFn | None) -> None:
-    """把草稿刷盘；目录中途不可写时先让调用方换位置，成功后再写一次。
-
-    救援失败或没提供救援就直接抛 OSError —— 让批次以"预标注中断"结束，
-    而不是假装保存成功。
-    """
-    try:
-        store.save()
-        return
-    except OSError:
-        if on_save_error is None or not on_save_error(store):
-            raise
-        store.save()
 
 
 def _emit(fn: ProgressFn | None, index: int, total: int, name: str, state: str, message: str) -> None:

@@ -22,7 +22,6 @@ class BatchWorker(QThread):
     progressed = Signal(int, int, str, str, str)   # index, total, name, state, message
     completed = Signal(object)                     # BatchSummary
     crashed = Signal(str)
-    relocated = Signal(object)                     # AnnotationPaths：草稿已换到回落位置
 
     def __init__(
         self,
@@ -34,7 +33,6 @@ class BatchWorker(QThread):
         conf: float,
         imgsz: int,
         model_name: str,
-        fallback_factory: Callable[[], object] | None = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -45,7 +43,6 @@ class BatchWorker(QThread):
         self._conf = conf
         self._imgsz = imgsz
         self._model_name = model_name
-        self._fallback_factory = fallback_factory
         self._stop = False
 
     def stop(self) -> None:
@@ -81,7 +78,6 @@ class BatchWorker(QThread):
                 conf=self._conf,
                 imgsz=self._imgsz,
                 device_note=getattr(detector, "device_reason", ""),
-                on_save_error=self._recover_save_error,
             )
         except Exception as exc:
             self.crashed.emit(f"{type(exc).__name__}: {exc}")
@@ -89,19 +85,3 @@ class BatchWorker(QThread):
         # 推理中途可能因为 CUDA OOM 回落到 CPU；完成提示要用最终设备，不是开局设备。
         summary.device_note = getattr(detector, "device_reason", summary.device_note)
         self.completed.emit(summary)
-
-    def _recover_save_error(self, store: DraftStore) -> bool:
-        """批次跑到一半目录不可写：在工作线程里把草稿换到回落位置。
-
-        只做文件系统操作，并通过 queued 信号通知界面更新落点；界面线程此刻
-        已锁住编辑，不存在两边同时写草稿。
-        """
-        if self._fallback_factory is None:
-            return False
-        try:
-            new_paths = self._fallback_factory()
-        except OSError:
-            return False
-        store.path = new_paths.draft_file
-        self.relocated.emit(new_paths)
-        return True
