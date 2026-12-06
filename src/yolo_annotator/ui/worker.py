@@ -56,6 +56,9 @@ class BatchWorker(QThread):
             self.loading.emit(f"正在加载模型 {self._model_name}（首次使用会联网下载权重）…")
             detector = self._make_detector()
             detector.load()
+            device_reason = getattr(detector, "device_reason", "")
+            if device_reason:
+                self.loading.emit(f"模型已加载：{self._model_name} · {device_reason}")
         except ModelUnavailable as exc:
             self.crashed.emit(str(exc))
             return
@@ -74,8 +77,11 @@ class BatchWorker(QThread):
                 model_name=self._model_name,
                 conf=self._conf,
                 imgsz=self._imgsz,
+                device_note=getattr(detector, "device_reason", ""),
             )
         except Exception as exc:
             self.crashed.emit(f"{type(exc).__name__}: {exc}")
             return
+        # 推理中途可能因为 CUDA OOM 回落到 CPU；完成提示要用最终设备，不是开局设备。
+        summary.device_note = getattr(detector, "device_reason", summary.device_note)
         self.completed.emit(summary)

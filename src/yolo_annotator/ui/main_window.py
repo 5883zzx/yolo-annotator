@@ -120,10 +120,10 @@ class MainWindow(QMainWindow):
         self.model_combo.addItems(list(MODEL_PRESETS))
         self.model_combo.setCurrentText(DEFAULT_MODEL)
         self.model_combo.setToolTip("可以填 ultralytics 的权重名（首次使用会联网下载），也可以点浏览选本地 .pt")
-        browse = QPushButton("浏览…")
-        browse.clicked.connect(self._browse_model)
+        self.browse_button = QPushButton("浏览…")
+        self.browse_button.clicked.connect(self._browse_model)
         model_layout.addWidget(self.model_combo, 1)
-        model_layout.addWidget(browse)
+        model_layout.addWidget(self.browse_button)
         form.addRow("模型", model_row)
 
         self.conf_spin = QDoubleSpinBox()
@@ -142,7 +142,10 @@ class MainWindow(QMainWindow):
 
         self.device_combo = QComboBox()
         self.device_combo.addItems(list(DEVICE_CHOICES))
-        self.device_combo.setToolTip("auto：有 CUDA 就用 GPU；小显存机器选 cpu 往往更稳")
+        self.device_combo.setToolTip(
+            "auto：有可用 GPU 且显存不低于 3 GB 时用 GPU，否则自动回落到 CPU；"
+            "小显存机器也可直接选 cpu"
+        )
         form.addRow("设备", self.device_combo)
 
         self.force_check = QCheckBox("强制重跑已人工修改的图")
@@ -322,10 +325,17 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _tooltip(item: ImageItem) -> str:
-        """列表行的悬停信息：失败原因只留在内存里，不写草稿。"""
+        """列表行的悬停信息：这次预标注用了什么模型、失败原因是什么。"""
+        lines = [item.rel]
+        entry = item.entry
+        if entry is not None and entry.model:
+            parts = [entry.model, f"置信度 {entry.conf:.2f}"]
+            if entry.imgsz:
+                parts.append(f"imgsz {entry.imgsz}")
+            lines.append("预标注：" + " · ".join(parts))
         if item.error:
-            return f"{item.rel}\n预标注失败：{item.error}"
-        return item.rel
+            lines.append(f"预标注失败：{item.error}")
+        return "\n".join(lines)
 
     def _format_status_only(self, item: ImageItem) -> None:
         row = self._row_of.get(item.rel, -1)
@@ -641,7 +651,14 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------- 预标注
     def _browse_model(self) -> None:
-        filename, _ = QFileDialog.getOpenFileName(self, "选择权重文件", "", "PyTorch 权重 (*.pt)")
+        current = self.model_combo.currentText().strip()
+        start = ""
+        if current:
+            parent = Path(current).expanduser().parent
+            start = str(parent if parent.exists() else Path.cwd())
+        filename, _ = QFileDialog.getOpenFileName(
+            self, "选择权重文件", start, "PyTorch 权重 (*.pt);;所有文件 (*)"
+        )
         if filename:
             self.model_combo.setCurrentText(filename)
 
@@ -735,6 +752,21 @@ class MainWindow(QMainWindow):
             text = f"已停止：处理 {summary.done} 张，跳过 {summary.skipped} 张，失败 {summary.failed} 张"
         else:
             text = f"预标注完成：处理 {summary.done} 张，跳过 {summary.skipped} 张，失败 {summary.failed} 张"
+        details: list[str] = []
+        if summary.model_name:
+            details.append(summary.model_name)
+        if summary.device_note:
+            details.append(summary.device_note)
+        if details:
+            text += f"（{' · '.join(details)}）"
+        if summary.overwrites:
+            old = "、".join(
+                f"{name} {count} 张" for name, count in sorted(summary.overwrites.items())
+            )
+            text += (
+                f"；{summary.overwritten} 张此前的预标注已被新模型覆盖"
+                f"（旧模型：{old}）"
+            )
         if summary.failures:
             text += "（悬停列表可看失败原因）"
         self.progress_label.setText(text)

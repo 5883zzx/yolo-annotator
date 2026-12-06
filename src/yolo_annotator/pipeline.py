@@ -29,10 +29,18 @@ class BatchSummary:
     failed: int = 0
     stopped: bool = False
     failures: list[tuple[str, str]] = field(default_factory=list)
+    model_name: str = ""
+    device_note: str = ""
+    # 旧模型名 -> 本次被新模型覆盖的张数；换模型重跑后用它给出可见的交代。
+    overwrites: dict[str, int] = field(default_factory=dict)
 
     @property
     def processed(self) -> int:
         return self.done + self.skipped + self.failed
+
+    @property
+    def overwritten(self) -> int:
+        return sum(self.overwrites.values())
 
 
 def run_batch(
@@ -47,13 +55,16 @@ def run_batch(
     model_name: str = "",
     conf: float = 0.0,
     imgsz: int = 0,
+    device_note: str = "",
 ) -> BatchSummary:
     """逐张跑 detect 并写进草稿。
 
     on_progress(index, total, name, state, message)，
     state 取 done / skipped / failed。
     """
-    summary = BatchSummary(total=len(items))
+    summary = BatchSummary(
+        total=len(items), model_name=model_name, device_note=device_note
+    )
     since_flush = 0
 
     for index, (path, rel) in enumerate(items, start=1):
@@ -66,6 +77,10 @@ def run_batch(
             _emit(on_progress, index, summary.total, path.name, "skipped", "已人工修改，跳过")
             continue
 
+        # 先把旧模型名抄出来：set_prediction 改的就是同一个 ImageEntry 对象，
+        # 留着引用会在覆盖后再比较，永远相等。
+        existing = store.get(rel)
+        previous_model = existing.model if existing is not None else ""
         try:
             boxes, width, height = detect(path)
         except Exception as exc:  # 单张失败不拖垮整批
@@ -84,6 +99,8 @@ def run_batch(
             conf=conf,
             imgsz=imgsz,
         )
+        if previous_model and model_name and previous_model != model_name:
+            summary.overwrites[previous_model] = summary.overwrites.get(previous_model, 0) + 1
         summary.done += 1
         since_flush += 1
         _emit(on_progress, index, summary.total, path.name, "done", f"{len(boxes)} 个框")

@@ -160,3 +160,67 @@ def test_skip_event_is_announced_with_a_reason(tmp_path):
 
     assert [e[3] for e in events] == ["skipped"]
     assert "人工修改" in events[0][4]
+
+
+# ---------------------------------------------------------------- 换模型与调阈值
+def test_rerun_with_a_new_model_records_it_and_says_what_it_overwrote(tmp_path):
+    """换模型重跑后，草稿记的是新模型；完成统计能说出旧模型被覆盖了几张。"""
+    store = DraftStore.load(tmp_path / "drafts.json")
+    store.set_prediction(
+        "a.jpg",
+        [Box(cls_id=0, name="old", conf=0.9, xyxy=(0, 0, 5, 5))],
+        10,
+        10,
+        "yolo11s.pt",
+        0.25,
+        640,
+    )
+    store.save()
+
+    summary = run_batch(
+        [(tmp_path / "a.jpg", "a.jpg")],
+        fake_detect,
+        store,
+        model_name="yolo11m.pt",
+        conf=0.4,
+        imgsz=960,
+    )
+
+    entry = DraftStore.load(store.path).get("a.jpg")
+    assert entry is not None
+    assert (entry.model, entry.conf, entry.imgsz) == ("yolo11m.pt", 0.4, 960)
+    assert summary.overwrites == {"yolo11s.pt": 1}
+
+
+def test_a_rerun_with_the_same_model_is_not_reported_as_an_overwrite(tmp_path):
+    store = DraftStore.load(tmp_path / "drafts.json")
+    store.set_prediction("a.jpg", [], 10, 10, "yolo11s.pt", 0.25, 640)
+    store.save()
+
+    summary = run_batch(
+        [(tmp_path / "a.jpg", "a.jpg")], fake_detect, store, model_name="yolo11s.pt"
+    )
+
+    assert summary.overwrites == {}
+    assert summary.overwritten == 0
+
+
+def test_changing_confidence_merges_with_the_rerun_policy(tmp_path):
+    """调完置信度重跑：没动过的图换成新结果，人工改过的图原样保留。"""
+    store = DraftStore.load(tmp_path / "drafts.json")
+    store.set_prediction("fresh.jpg", [], 10, 10, "yolo11s.pt", 0.25, 640)
+    store.set_prediction("edited.jpg", [], 10, 10, "yolo11s.pt", 0.25, 640)
+    store.mark_edited("edited.jpg")
+    store.save()
+
+    items = [(tmp_path / "fresh.jpg", "fresh.jpg"), (tmp_path / "edited.jpg", "edited.jpg")]
+    summary = run_batch(
+        items, fake_detect, store, model_name="yolo11s.pt", conf=0.6, imgsz=960
+    )
+
+    fresh = store.get("fresh.jpg")
+    edited = store.get("edited.jpg")
+    assert fresh is not None and edited is not None
+    assert (fresh.conf, fresh.imgsz) == (0.6, 960)
+    assert (edited.conf, edited.imgsz) == (0.25, 640)
+    assert summary.skipped == 1

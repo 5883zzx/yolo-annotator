@@ -7,6 +7,7 @@ ultralytics 只在第一次真正加载模型时才 import：单元测试和"只
 from __future__ import annotations
 
 import os
+import ssl
 from pathlib import Path
 
 from .classmap import ClassMap
@@ -17,6 +18,7 @@ from .config import (
     DEFAULT_MAX_DET,
     DEFAULT_MODEL,
 )
+from .device import choose_device
 from .models import Box
 
 
@@ -30,6 +32,100 @@ def _torch_available() -> bool:
     except Exception:
         return False
     return True
+
+
+_OFFICIAL_ASSET_URL = "https://github.com/ultralytics/assets/releases/download/v8.4.0/{name}"
+_OFFICIAL_WEIGHTS = ("yolo11n.pt", "yolo11s.pt", "yolo11m.pt", "yolo11l.pt", "yolo11x.pt")
+
+# 证书链不全、代理、Windows schannel 吊销检查，最后都会落成这些字样之一。
+_CERT_MARKERS = (
+    "certificate verify failed",
+    "certificateverificationerror",
+    "crypt_e_no_revocation_check",
+    "sslcertverification",
+    "sslerror",
+    "ssl: ",
+    "schannel",
+    "revocation",
+    "unable to get local issuer certificate",
+)
+
+
+def _probe_cuda() -> tuple[bool, int | None]:
+    """只在 worker 线程里调用；这里 import torch 是安全的。"""
+    try:
+        import torch
+    except Exception:
+        return False, None
+    try:
+        if not torch.cuda.is_available() or torch.cuda.device_count() < 1:
+            return False, None
+        props = torch.cuda.get_device_properties(0)
+        return True, int(getattr(props, "total_memory", 0) or 0)
+    except Exception:
+        # CUDA 说可用但读不出显存：别把一张可能能用的卡丢掉
+        return True, None
+
+
+def _exception_text(exc: BaseException) -> str:
+    """把异常自身与 cause/context 链并成一段可搜索的文字。"""
+    parts: list[str] = []
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen and len(parts) < 6:
+        seen.add(id(current))
+        parts.append(f"{type(current).__name__}: {current}")
+        current = current.__cause__ or current.__context__
+    return " | ".join(parts)
+
+
+def _looks_like_certificate_failure(exc: BaseException) -> bool:
+    if isinstance(exc, ssl.SSLError):
+        return True
+    text = _exception_text(exc).lower()
+    return any(marker in text for marker in _CERT_MARKERS)
+
+
+def _asset_url(name: str) -> str | None:
+    return _OFFICIAL_ASSET_URL.format(name=name) if name in _OFFICIAL_WEIGHTS else None
+
+
+def describe_load_failure(
+    weights: str | os.PathLike[str],
+    exc: BaseException,
+    *,
+    project_root: str | os.PathLike[str] | None = None,
+) -> str:
+    """把加载权重时的异常翻译成能照着做的中文提示。"""
+    root = Path(project_root) if project_root is not None else Path.cwd()
+    name = Path(str(weights)).name or str(weights)
+    detail = f"{type(exc).__name__}: {exc}"
+    if _looks_like_certificate_failure(exc):
+        url = _asset_url(name)
+        download = (
+            f"   curl.exe --ssl-no-revoke -L -o {name} {url}\n"
+            if url
+            else "   从任意能上网的机器把该权重文件下载下来\n"
+        )
+        return (
+            f"加载权重 {weights} 失败：{detail}\n\n"
+            "这看起来是下载权重时的证书/吊销检查被拦截（常见于公司代理或证书链不全的网络）。"
+            "可以手动下载后直接使用：\n"
+            f"1) 下载 {name}（本机可试）：\n"
+            f"{download}"
+            f"2) 把 {name} 放到项目根目录：{root}\n"
+            "3) 或者点界面上的「浏览…」选择本地 .pt 文件，再开始预标注。"
+        )
+    return (
+        f"加载权重 {weights} 失败：{detail}\n"
+        "首次使用需要联网下载预训练权重。若网络受限，可以手动下载后放到项目根目录"
+        f"（{root}），或点「浏览…」选择本地 .pt 文件。"
+    )
+
+
+def _is_cuda_failure(exc: BaseException) -> bool:
+    text = _exception_text(exc).lower()
+    return "cuda" in text or "cudnn" in text
 
 
 def weights_problem(weights: str | os.PathLike[str]) -> str | None:
@@ -63,7 +159,12 @@ class Detector:
         self.imgsz = int(imgsz)
         self.iou = float(iou)
         self.max_det = int(max_det)
-        self.device = _normalize_device(device)
+        # 设备在 load() 里根据 CUDA/显存决定；界面上的 auto 不能直接交给 ultralytics，
+        # 否则小显存卡会抛 CUDA OOM 而不是回落到 CPU。
+        self.device_request = str(device if device is not None else "auto")
+        self.device = ""
+        self.device_reason = ""
+        self.device_fell_back = False
         self._model = None
         self._names: ClassMap | None = None
 
@@ -81,6 +182,16 @@ class Detector:
         if problem:
             raise ModelUnavailable(problem)
 
+        cuda_available, total_memory = _probe_cuda()
+        choice = choose_device(
+            self.device_request,
+            cuda_available=cuda_available,
+            total_memory_bytes=total_memory,
+        )
+        self.device = choice.device
+        self.device_reason = choice.reason
+        self.device_fell_back = choice.fell_back
+
         try:
             from ultralytics import YOLO
         except Exception as exc:  # pragma: no cover - 环境问题
@@ -89,10 +200,7 @@ class Detector:
         try:
             self._model = YOLO(self.weights)
         except Exception as exc:  # 覆盖下载失败、权重损坏、版本不兼容
-            raise ModelUnavailable(
-                f"加载权重 {self.weights} 失败：{exc}\n"
-                "如果是首次使用，需要联网下载预训练权重；也可以点“浏览”选择本地的 .pt 文件。"
-            ) from exc
+            raise ModelUnavailable(describe_load_failure(self.weights, exc)) from exc
 
         self._names = ClassMap.from_model_names(getattr(self._model, "names", {}) or {})
         return self
@@ -108,15 +216,23 @@ class Detector:
         """返回 (框列表, 原图宽, 原图高)；框坐标是原图像素坐标。"""
         if self._model is None:
             self.load()
-        results = self._model.predict(  # type: ignore[union-attr]
-            source=str(image_path),
-            conf=self.conf,
-            iou=self.iou,
-            imgsz=self.imgsz,
-            device=self.device,
-            max_det=self.max_det,
-            verbose=False,
-        )
+        try:
+            results = self._predict(image_path)
+        except Exception as exc:
+            # auto 已经替用户选了 GPU，运行时却撞上 OOM / 驱动错误：同一份权重
+            # 换 CPU 再试一次。显式指定 GPU 时不替用户降级，让错误如实抛出去。
+            if (
+                self.device == "cpu"
+                or self.device_request.strip().lower() not in ("auto", "", "none")
+                or not _is_cuda_failure(exc)
+            ):
+                raise
+            self.device = "cpu"
+            self.device_fell_back = True
+            self.device_reason = (
+                f"GPU 推理失败（{type(exc).__name__}: {exc}），本次已自动回落到 CPU"
+            )
+            results = self._predict(image_path)
         if not results:
             raise RuntimeError("模型没有返回结果")
         result = results[0]
@@ -140,15 +256,13 @@ class Detector:
                 )
         return boxes, int(width), int(height)
 
-
-def _normalize_device(device: str | int | None):
-    if device is None:
-        return None
-    text = str(device).strip().lower()
-    if text in ("", "auto", "none"):
-        return None  # 交给 ultralytics 自己挑（有 CUDA 就用）
-    if text == "cpu":
-        return "cpu"
-    if text.isdigit():
-        return int(text)
-    return text
+    def _predict(self, image_path: str | os.PathLike[str]):
+        return self._model.predict(  # type: ignore[union-attr]
+            source=str(image_path),
+            conf=self.conf,
+            iou=self.iou,
+            imgsz=self.imgsz,
+            device=self.device,
+            max_det=self.max_det,
+            verbose=False,
+        )

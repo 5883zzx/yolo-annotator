@@ -1,0 +1,121 @@
+"""#16 权重加载失败要能照着做，而不是甩一个看不懂的异常。"""
+
+from __future__ import annotations
+
+import ssl
+
+from yolo_annotator.detector import _is_cuda_failure, describe_load_failure
+
+
+def test_certificate_failure_gives_copyable_manual_steps(tmp_path):
+    error = ssl.SSLCertVerificationError(
+        "certificate verify failed: unable to get local issuer certificate"
+    )
+
+    text = describe_load_failure("yolo11s.pt", error, project_root=tmp_path)
+
+    assert "证书" in text or "吊销" in text
+    assert "curl.exe --ssl-no-revoke" in text
+    assert "yolo11s.pt" in text
+    assert str(tmp_path) in text
+    assert "浏览" in text
+
+
+def test_windows_revocation_error_is_recognized_as_a_certificate_problem(tmp_path):
+    error = RuntimeError("CRYPT_E_NO_REVOCATION_CHECK (0x80092012)")
+
+    text = describe_load_failure("yolo11m.pt", error, project_root=tmp_path)
+
+    assert "curl.exe --ssl-no-revoke" in text
+
+
+def test_a_wrapped_certificate_error_still_counts(tmp_path):
+    inner = ssl.SSLError("CERTIFICATE_VERIFY_FAILED")
+    outer = RuntimeError("下载失败")
+    outer.__cause__ = inner
+
+    text = describe_load_failure("yolo11s.pt", outer, project_root=tmp_path)
+
+    assert "证书" in text or "吊销" in text
+    assert "curl.exe --ssl-no-revoke" in text
+
+
+def test_an_unknown_failure_still_names_the_manual_route(tmp_path):
+    error = ValueError("权重文件损坏")
+
+    text = describe_load_failure("weights/my.pt", error, project_root=tmp_path)
+
+    assert "weights/my.pt" in text
+    assert "项目根目录" in text
+    assert str(tmp_path) in text
+    assert "浏览" in text
+
+
+def test_known_official_weights_get_a_direct_download_url(tmp_path):
+    text = describe_load_failure(
+        "yolo11m.pt", ssl.SSLError("certificate verify failed"), project_root=tmp_path
+    )
+
+    assert "assets/releases/download" in text
+    assert "yolo11m.pt" in text
+
+
+def test_cuda_failures_are_recognized_so_auto_can_retry_on_cpu():
+    assert _is_cuda_failure(RuntimeError("CUDA out of memory. Tried to allocate 2 GiB"))
+    assert _is_cuda_failure(RuntimeError("CUDA error: no kernel image is available"))
+    assert not _is_cuda_failure(ValueError("这张图解不开"))
+
+
+class _EmptyBoxes:
+    def __len__(self):
+        return 0
+
+
+class _FakeResult:
+    orig_shape = (12, 16)
+    boxes = _EmptyBoxes()
+
+
+class _FakeModel:
+    def __init__(self):
+        self.calls = 0
+
+    def predict(self, **_kwargs):
+        self.calls += 1
+        if self.calls == 1:
+            raise RuntimeError("CUDA out of memory. Tried to allocate 2 GiB")
+        return [_FakeResult()]
+
+
+def _detector(device: str):
+    from yolo_annotator.classmap import ClassMap
+    from yolo_annotator.detector import Detector
+
+    detector = Detector("yolo11s.pt", device=device)
+    detector._model = _FakeModel()
+    detector._names = ClassMap.from_model_names({0: "weed"})
+    return detector
+
+
+def test_auto_falls_back_to_cpu_when_gpu_predicts_into_an_oom():
+    detector = _detector("auto")
+    detector.device = "0"
+
+    boxes, width, height = detector.detect("whatever.jpg")
+
+    assert boxes == []
+    assert (width, height) == (16, 12)
+    assert detector.device == "cpu"
+    assert detector.device_fell_back is True
+    assert "回落" in detector.device_reason
+
+
+def test_an_explicitly_requested_gpu_is_not_silently_downgraded():
+    import pytest
+
+    detector = _detector("0")
+    detector.device = "0"
+
+    with pytest.raises(RuntimeError, match="CUDA"):
+        detector.detect("whatever.jpg")
+    assert detector.device == "0"
