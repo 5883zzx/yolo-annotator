@@ -173,3 +173,39 @@ def test_batch_crash_after_directory_turns_readonly_keeps_unflushed_progress(
     assert DraftStore.load(window._paths.draft_file).get(NAMES[0]) is not None
     assert window._items[0].status is ImageStatus.PREDICTED
     assert "回落" in window._path_label.text()
+
+
+def test_delete_that_triggers_fallback_says_where_output_went(
+    make_window, folder, tmp_path, monkeypatch
+):
+    window = make_window()
+    window._open_folder(folder)
+    window._goto(0)
+    window._boxes = [sample_box()]
+    window.view.set_boxes(window._boxes)
+    monkeypatch.setattr(mw.QMessageBox, "question", lambda *a, **k: mw.QMessageBox.Yes)
+    monkeypatch.setattr(paths_mod, "local_app_data_dir", lambda: tmp_path / "local")
+
+    real_save = DraftStore.save
+    attempts = {"n": 0}
+
+    def flaky_save(store):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise OSError("拒绝访问：图片目录变成只读")
+        return real_save(store)
+
+    monkeypatch.setattr(DraftStore, "save", flaky_save)
+
+    window._delete_all()
+
+    assert attempts["n"] == 2
+    assert window._paths.fell_back is True
+    # 删除反馈不能被回落提示覆盖，也不能反过来把落点吞掉
+    message = window.statusBar().currentMessage()
+    assert "已清空本图全部框" in message
+    assert str(window._paths.root) in message
+    # 删框已经写进回落草稿，状态是"未保存"，不是"已保存"
+    assert window._items[0].status is ImageStatus.EDITED
+    # 本测试故意留着未保存修改；关窗时的"还有未保存的修改"对话框会阻塞离屏测试。
+    window._dirty = False
