@@ -1,9 +1,19 @@
-# Python 3.10+
+# Python 3.10+（开发机为 3.12）
 # 安装：pip install -r requirements.txt
-# 国内网络卡住时加：-i https://pypi.tuna.tsinghua.edu.cn/simple
-ultralytics>=8.3.0
-PySide6>=6.6
-opencv-python>=4.9
-numpy>=1.24
+# 国内网络卡住时加清华源：
+#   pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+#
+# 这里只列直接依赖，版本是开发机实测过的精确版本。
+# 要装出和开发机完全一致的完整环境（含传递依赖，测试/复现问题用）：
+#   pip install -r requirements.lock
+#
+# 改依赖的流程：改本文件 → 重新生成锁文件 → 跑测试
+#   pip freeze > requirements.lock
 
-# 测试用（可选）：pip install pytest
+ultralytics==8.4.228
+PySide6==6.12.1
+opencv-python==5.1.0.95
+numpy==2.5.5
+
+# 测试用（可选）：pip install pytest==9.2.0
+# 已包含在 requirements.lock 里，装锁文件就不用单独装

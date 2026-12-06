@@ -3,5 +3,9 @@
 __pycache__/
 *.pyc
 
+# PyInstaller 构建产物（dist/ 是打出来的 exe，几 GB；.spec 保留，构建可复现）
+build/
+dist/
+
 # 权重不入库（yolo11s.pt 约 19MB，首次运行会在当前目录生成）
 *.pt

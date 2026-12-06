@@ -4,6 +4,16 @@ PC 端批量图片预标注工具：导入一个文件夹 → YOLO11 在后台�
 
 为杂草这类"目标多、误检多、人工只需要删框"的数据集设计。不做手动画框、不做拖拽调整、不做通用标注平台。
 
+当前版本 **v1.0.0**。免安装的 exe 版和给老师看的说明见 [docs/使用说明.md](docs/使用说明.md)。
+
+## 界面
+
+| 导入图片文件夹 | 一键预标注，结果按状态上色 |
+| --- | --- |
+| ![导入](docs/images/01-导入图片.png) | ![预标注](docs/images/02-预标注完成.png) |
+| **点选框按 Delete 删误检，S 保存** | **保存后列表状态与输出落点** |
+| ![审核](docs/images/03-审核选中一个框.png) | ![保存](docs/images/04-保存后列表状态.png) |
+
 ## 功能
 
 - 批量导入文件夹顶层的 `.jpg` / `.jpeg` / `.png`
@@ -30,8 +40,16 @@ pip install -r requirements.txt
 pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 ```
 
+`requirements.txt` 是直接依赖的精确版本。要装出和开发机**完全一致**的环境
+（含传递依赖，测试、复现别人报的问题都建议用这个），装锁文件：
+
+```powershell
+pip install -r requirements.lock -i https://pypi.tuna.tsinghua.edu.cn/simple
+```
+
 `ultralytics` 会顺带装上 CPU 版 torch（约 130MB 下载）。要 GPU 推理，按
-[PyTorch 官网](https://pytorch.org/get-started/locally/) 的 CUDA 版本重装 torch。
+[PyTorch 官网](https://pytorch.org/get-started/locally/) 的 CUDA 版本重装 torch；
+注意 CUDA 版 torch 会覆盖锁文件里的 `torch==2.15.0`，这是唯一一处刻意偏离。
 2GB 显存的小卡（如 MX250）上，CPU 往往比 GPU 更稳，界面里选 `cpu` 即可。
 
 ## 运行
@@ -142,3 +160,12 @@ python -m pytest
 单元测试不加载 torch；界面测试用 Qt 的离屏后端（`QT_QPA_PLATFORM=offscreen`），
 不弹真窗口。覆盖坐标换算、视图缩放/平移/命中、草稿读写与坏草稿自救、重开目录的状态一致性、
 重跑守卫与强制重跑、路径回落、批处理策略。
+
+## 许可证
+
+本仓库代码是 [MIT](LICENSE)：用它、改它、发给别人测、甚至商用都行，
+保留版权声明和许可声明即可。
+
+依赖的 **ultralytics 库和 `yolo11*.pt` 权重是 AGPL-3.0 / 商业授权**，不在本仓库的
+MIT 范围内。自己本地用没问题；如果要以二进制形式（比如打包好的 exe）分发给别人，
+按 AGPL 需要提供对应源码，或者向 Ultralytics 购买商业授权。
