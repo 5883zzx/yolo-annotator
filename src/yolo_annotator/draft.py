@@ -17,13 +17,13 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import time
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from .fsutil import atomic_write_text
 from .models import Box, ImageEntry
 
 DRAFT_VERSION = 1
@@ -167,14 +167,7 @@ class DraftStore:
             "version": DRAFT_VERSION,
             "images": {rel: entry.to_dict() for rel, entry in sorted(self.images.items())},
         }
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        text = json.dumps(payload, ensure_ascii=False, indent=1)
-        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, self.path)
+        atomic_write_text(self.path, json.dumps(payload, ensure_ascii=False, indent=1))
     # ---------- 查询 ----------
     def get(self, rel: str) -> ImageEntry | None:
         return self.images.get(rel)

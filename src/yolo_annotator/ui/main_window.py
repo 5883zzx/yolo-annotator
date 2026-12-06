@@ -299,14 +299,14 @@ class MainWindow(QMainWindow):
             self._path_label.setToolTip("")
             return
         if self._paths.fell_back:
-            self._path_label.setText(f"输出（回退）：{self._paths.root}")
+            self._path_label.setText(f"输出（回落）：{self._paths.root}")
             self._path_label.setToolTip(
                 f"图片目录不可写，标注与草稿回落到：{self._paths.root}\n"
                 f"原始图片目录：{self._paths.image_dir}"
             )
             return
         self._path_label.setText("输出：图片目录（labels/ 与 .annotator/）")
-        self._path_label.setToolTip(str(self._paths.labels_dir.parent))
+        self._path_label.setToolTip(str(self._paths.root))
 
     def _report_open_notes(self) -> None:
         """打开目录后如实交代：草稿自救过什么、输出是否回落过。"""
@@ -315,6 +315,8 @@ class MainWindow(QMainWindow):
             notes.append(self._store.recovery.describe())
         if self._paths is not None and self._paths.fell_back:
             notes.append(self._paths.describe_output())
+        if self._paths is not None and self._paths.adopt_failed:
+            notes.append("上一轮草稿没能搬进回落目录，本轮可能从旧状态开始；原草稿仍在图片目录")
         if notes:
             self.statusBar().showMessage("。".join(notes), 15000)
 
@@ -569,11 +571,7 @@ class MainWindow(QMainWindow):
         try:
             new_paths = fallback_for(self._paths)
         except OSError as exc:
-            QMessageBox.warning(
-                self,
-                "无法回落到本机目录",
-                f"图片目录不可写，替代位置也建不出来，改动暂时只在内存里：{exc}",
-            )
+            self._warn_fallback_failed("替代位置也建不出来", exc)
             return False
 
         old_path = self._store.path
@@ -582,11 +580,7 @@ class MainWindow(QMainWindow):
             self._store.save()
         except OSError as exc:
             self._store.path = old_path
-            QMessageBox.warning(
-                self,
-                "无法回落到本机目录",
-                f"草稿写不进 {new_paths.root}，改动暂时只在内存里：{exc}",
-            )
+            self._warn_fallback_failed(f"草稿写不进 {new_paths.root}", exc)
             return False
 
         self._paths = new_paths
@@ -596,8 +590,15 @@ class MainWindow(QMainWindow):
             self._format_status_only(item)
         self._refresh_stats()
         self._update_path_label()
-        self.statusBar().showMessage(f"图片目录不可写，已切换到 {new_paths.root}", 15000)
+        self.statusBar().showMessage(f"图片目录不可写，已回落到 {new_paths.root}", 15000)
         return True
+
+    def _warn_fallback_failed(self, detail: str, exc: OSError) -> None:
+        QMessageBox.warning(
+            self,
+            "无法回落到本机目录",
+            f"图片目录不可写，{detail}，改动暂时只在内存里：{exc}",
+        )
 
     # ------------------------------------------------------------- 保存
     def _save_current(self, advance: bool) -> bool:
@@ -610,27 +611,15 @@ class MainWindow(QMainWindow):
             return False
         was_fallback = self._paths.fell_back
         try:
-            label_file = save_review(
-                self._paths, self._store, item.path, item.rel, self._boxes, width, height
-            )
+            label_file = self._write_review(item)
         except OSError as exc:
             if not self._fall_back():
-                QMessageBox.warning(
-                    self,
-                    "保存失败",
-                    f"txt 或草稿没写进去，改动暂时只留在内存里：{exc}",
-                )
+                self._warn_save_failed(exc)
                 return False
             try:
-                label_file = save_review(
-                    self._paths, self._store, item.path, item.rel, self._boxes, width, height
-                )
+                label_file = self._write_review(item)
             except OSError as retry_exc:
-                QMessageBox.warning(
-                    self,
-                    "保存失败",
-                    f"txt 或草稿没写进去，改动暂时只留在内存里：{retry_exc}",
-                )
+                self._warn_save_failed(retry_exc)
                 return False
         item.entry = self._store.get(item.rel)
         item.dirty = False
@@ -640,7 +629,7 @@ class MainWindow(QMainWindow):
         self._refresh_stats()
         message = f"已保存 {label_file.name}（{len(self._boxes)} 个框）"
         if not was_fallback and self._paths.fell_back:
-            message += f"；图片目录不可写，已回退到 {self._paths.root}"
+            message += f"；图片目录不可写，已回落到 {self._paths.root}"
         self.statusBar().showMessage(message, 6000)
         if advance:
             if self._index + 1 < len(self._items):
@@ -648,6 +637,20 @@ class MainWindow(QMainWindow):
             else:
                 self.statusBar().showMessage("已经是最后一张", 4000)
         return True
+
+    def _write_review(self, item: ImageItem):
+        """把当前图的框写进 txt 与草稿；两条保存路径（回落后重试）共用。"""
+        width, height = self._size
+        return save_review(
+            self._paths, self._store, item.path, item.rel, self._boxes, width, height
+        )
+
+    def _warn_save_failed(self, exc: OSError) -> None:
+        QMessageBox.warning(
+            self,
+            "保存失败",
+            f"txt 或草稿没写进去，改动暂时只留在内存里：{exc}",
+        )
 
     # ------------------------------------------------------------- 预标注
     def _browse_model(self) -> None:
@@ -784,6 +787,11 @@ class MainWindow(QMainWindow):
         self.progress.setRange(0, 1)
         self.progress.setValue(0)
         self.progress_label.setText("预标注中断")
+        # 批处理线程刷草稿时目录变只读，会把已经跑完、还没到刷盘点的那几张留在内存里。
+        # 先把这份内存草稿搬进回落位置，再从磁盘重载，别让它们随中断一起消失。
+        if self._paths is not None and not self._paths.fell_back and not self._paths.is_writable():
+            if self._fall_back():
+                message += f"\n图片目录已不可写，内存里的预标注进度已存到 {self._paths.root}"
         QMessageBox.critical(self, "预标注失败", message)
         self._reload_draft()
 

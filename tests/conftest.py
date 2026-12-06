@@ -41,6 +41,21 @@ def write_png():
 
 
 @pytest.fixture
+def readonly_output(monkeypatch, tmp_path):
+    """返回一个「现在起把输出目录当只读」的函数；回落根指向本测试临时目录。
+
+    做成可调用的而不是一上来就生效：有些测试要先在可写目录里造上一轮的现场。
+    """
+    from yolo_annotator import paths as paths_mod
+
+    def activate() -> None:
+        monkeypatch.setattr(paths_mod, "_is_writable", lambda _p: False)
+        monkeypatch.setattr(paths_mod, "local_app_data_dir", lambda: tmp_path / "local")
+
+    return activate
+
+
+@pytest.fixture
 def make_window(qapp):
     """建主窗口，并在测试结束后收拾干净；一个测试可以要多个窗口。"""
     from PySide6.QtWidgets import QApplication

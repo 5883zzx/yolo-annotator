@@ -8,7 +8,7 @@
 %LOCALAPPDATA%/yolo-annotator/<图片目录哈希>/，并在目录里留下 source.txt
 写明原始图片目录，方便人肉排查。
 
-回退不是"从零开始"：图片目录下原有的草稿会先搬进回落目录，原有的 txt
+回落不是"从零开始"：图片目录下原有的草稿会先搬进回落目录，原有的 txt
 仍然算数（见 existing_label_file / has_label），否则一次只读打开就会
 把上一轮审核成果显示成"待预标注"，等于静默丢进度。
 """
@@ -16,8 +16,7 @@
 from __future__ import annotations
 
 import hashlib
-import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .config import (
@@ -26,6 +25,7 @@ from .config import (
     LABELS_DIRNAME,
     local_app_data_dir,
 )
+from .fsutil import atomic_write_text
 
 SOURCE_FILENAME = "source.txt"
 
@@ -42,6 +42,8 @@ class AnnotationPaths:
     # 回落时图片目录下原有产出的位置：那边只读，但已有 txt / 草稿仍然可读。
     source_labels_dir: Path | None = None
     source_draft_file: Path | None = None
+    # 回落时没能把上一轮草稿搬进来：界面必须说出来，不能假装是从旧状态开始。
+    adopt_failed: bool = False
 
     def label_file(self, image_path: Path) -> Path:
         """这条标注现在应该写到哪。"""
@@ -69,11 +71,15 @@ class AnnotationPaths:
     def rel_of(self, image_path: Path) -> str:
         return image_path.relative_to(self.image_dir).as_posix()
 
+    def is_writable(self) -> bool:
+        """当前草稿位置还能不能写；用来把"目录变只读"和别的失败区分开。"""
+        return _is_writable(self.draft_file.parent)
+
     def describe_output(self) -> str:
         """给人看的落点说明，状态栏直接拿去显示。"""
         if self.fell_back:
             return f"图片目录不可写，标注与草稿已回落到 {self.root}"
-        return f"标注与草稿写在 {self.labels_dir.parent}"
+        return f"标注与草稿写在 {self.root}"
 
 
 def _label_name(image_path: Path) -> str:
@@ -104,29 +110,24 @@ def _write_source(root: Path, image_dir: Path) -> None:
         pass
 
 
-def _adopt_source_draft(paths: AnnotationPaths) -> None:
-    """回落目录还没有草稿时，把图片目录里上一轮的草稿搬过来。
+def _adopt_source_draft(paths: AnnotationPaths) -> bool:
+    """把图片目录里比回落草稿更新的一份搬进来；返回 False 表示搬失败。
 
-    只在目标不存在时搬：回落目录里的草稿是这一轮的工作区，更新，不能被旧的盖掉。
-    搬不动只意味着这一轮从空草稿开始，不影响写盘能力。
+    两边都有草稿时取较新的：回落目录可能是更早一次只读会话留下的工作区，
+    而图片目录里的草稿可能是后来目录恢复可写时写的，不能一律让旧的赢。
+    搬失败不能装没事，界面要据此说明"本轮可能从旧状态开始"。
     """
     source = paths.source_draft_file
-    if source is None or paths.draft_file.exists() or not source.is_file():
-        return
+    if source is None or not source.is_file():
+        return True
+    target = paths.draft_file
     try:
-        text = source.read_text(encoding="utf-8")
+        if target.is_file() and target.stat().st_mtime >= source.stat().st_mtime:
+            return True
+        atomic_write_text(target, source.read_text(encoding="utf-8"))
     except OSError:
-        return
-    tmp = paths.draft_file.with_name(paths.draft_file.name + ".tmp")
-    try:
-        paths.draft_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp.write_text(text, encoding="utf-8", newline="\n")
-        os.replace(tmp, paths.draft_file)
-    except OSError:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
+        return False
+    return True
 
 
 def _fallback_paths(
@@ -178,7 +179,8 @@ def resolve(image_dir: Path) -> AnnotationPaths:
         )
 
     fallback = _fallback_paths(image_dir)
-    _adopt_source_draft(fallback)
+    if not _adopt_source_draft(fallback):
+        fallback = replace(fallback, adopt_failed=True)
     return fallback
 
 
@@ -195,7 +197,8 @@ def fallback_for(paths: AnnotationPaths) -> AnnotationPaths:
         source_labels_dir=paths.labels_dir,
         source_draft_file=paths.draft_file,
     )
-    _adopt_source_draft(fallback)
+    if not _adopt_source_draft(fallback):
+        fallback = replace(fallback, adopt_failed=True)
     return fallback
 
 
