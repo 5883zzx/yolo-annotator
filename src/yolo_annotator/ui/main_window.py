@@ -1,0 +1,639 @@
+"""主窗口：列表、审核、预标注、保存。
+
+线程模型：模型推理只在 BatchWorker(QThread) 里跑，界面线程从不 import torch，
+所以哪怕第一张图要跑 3 秒，窗口也只是进度条在动。
+"""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QImage, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..config import (
+    APP_NAME,
+    DEFAULT_CONF,
+    DEFAULT_IMGSZ,
+    DEFAULT_MODEL,
+    DEVICE_CHOICES,
+    IMGSZ_CHOICES,
+    MODEL_PRESETS,
+)
+from ..detector import Detector
+from ..draft import DraftStore
+from ..imageio import ImageLoadError, load_bgr
+from ..labels import write_labels
+from ..models import Box, ImageItem, ImageStatus
+from ..paths import AnnotationPaths, list_images, resolve
+from .image_view import ImageView
+from .qtutil import bgr_to_qimage
+from .worker import BatchWorker
+
+STATUS_COLORS = {
+    ImageStatus.PENDING: QColor("#8a8a8a"),
+    ImageStatus.PREDICTED: QColor("#3b82f6"),
+    ImageStatus.EDITED: QColor("#d97706"),
+    ImageStatus.SAVED: QColor("#16a34a"),
+}
+
+IMAGE_CACHE_SIZE = 4
+
+
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle(APP_NAME)
+        self.resize(1280, 820)
+
+        self._paths: AnnotationPaths | None = None
+        self._store: DraftStore | None = None
+        self._items: list[ImageItem] = []
+        self._index = -1
+        self._boxes: list[Box] = []
+        self._size: tuple[int, int] = (0, 0)
+        self._dirty = False
+        self._detector: Detector | None = None
+        self._worker: BatchWorker | None = None
+        self._cache: OrderedDict[str, QImage] = OrderedDict()
+        self._row_of: dict[str, int] = {}
+
+        self._build_ui()
+        self._bind_shortcuts()
+        self._update_actions()
+
+    # ------------------------------------------------------------------ UI
+    def _build_ui(self) -> None:
+        central = QWidget(self)
+        outer = QVBoxLayout(central)
+        outer.setContentsMargins(10, 10, 10, 8)
+        outer.setSpacing(8)
+
+        outer.addWidget(self._build_settings())
+
+        splitter = QSplitter(Qt.Horizontal, self)
+        splitter.addWidget(self._build_sidebar())
+        splitter.addWidget(self._build_canvas())
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([330, 950])
+        outer.addWidget(splitter, 1)
+
+        self.setCentralWidget(central)
+        self._stats_label = QLabel("尚未导入图片")
+        self.statusBar().addPermanentWidget(self._stats_label)
+
+    def _build_settings(self) -> QWidget:
+        box = QGroupBox("预标注设置")
+        form = QFormLayout(box)
+        form.setLabelAlignment(Qt.AlignRight)
+
+        model_row = QWidget()
+        model_layout = QHBoxLayout(model_row)
+        model_layout.setContentsMargins(0, 0, 0, 0)
+        self.model_combo = QComboBox()
+        self.model_combo.setEditable(True)
+        self.model_combo.addItems(list(MODEL_PRESETS))
+        self.model_combo.setCurrentText(DEFAULT_MODEL)
+        self.model_combo.setToolTip("可以填 ultralytics 的权重名（首次使用会联网下载），也可以点浏览选本地 .pt")
+        browse = QPushButton("浏览…")
+        browse.clicked.connect(self._browse_model)
+        model_layout.addWidget(self.model_combo, 1)
+        model_layout.addWidget(browse)
+        form.addRow("模型", model_row)
+
+        self.conf_spin = QDoubleSpinBox()
+        self.conf_spin.setRange(0.01, 0.99)
+        self.conf_spin.setSingleStep(0.05)
+        self.conf_spin.setDecimals(2)
+        self.conf_spin.setValue(DEFAULT_CONF)
+        self.conf_spin.setToolTip("置信度阈值。调低会多出框，调高会漏检；改动后需重新预标注")
+        form.addRow("置信度", self.conf_spin)
+
+        self.imgsz_combo = QComboBox()
+        self.imgsz_combo.addItems([str(v) for v in IMGSZ_CHOICES])
+        self.imgsz_combo.setCurrentText(str(DEFAULT_IMGSZ))
+        self.imgsz_combo.setToolTip("推理分辨率。960 对小目标更准，但明显更慢")
+        form.addRow("推理尺寸", self.imgsz_combo)
+
+        self.device_combo = QComboBox()
+        self.device_combo.addItems(list(DEVICE_CHOICES))
+        self.device_combo.setToolTip("auto：有 CUDA 就用 GPU；小显存机器选 cpu 往往更稳")
+        form.addRow("设备", self.device_combo)
+
+        self.force_check = QCheckBox("强制重跑已人工修改的图")
+        self.force_check.setToolTip("默认跳过你动过的图，避免删框的成果被覆盖")
+        form.addRow("", self.force_check)
+
+        buttons = QWidget()
+        button_layout = QHBoxLayout(buttons)
+        button_layout.setContentsMargins(0, 0, 0, 0)
+        self.start_button = QPushButton("开始预标注")
+        self.start_button.clicked.connect(self._start_batch)
+        self.stop_button = QPushButton("停止")
+        self.stop_button.clicked.connect(self._stop_batch)
+        self.stop_button.setEnabled(False)
+        button_layout.addWidget(self.start_button, 1)
+        button_layout.addWidget(self.stop_button)
+        form.addRow("", buttons)
+
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 1)
+        self.progress.setValue(0)
+        self.progress.setFormat("%v / %m")
+        self.progress_label = QLabel("空闲")
+        form.addRow(self.progress)
+        form.addRow(self.progress_label)
+        return box
+
+    def _build_sidebar(self) -> QWidget:
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        self.import_button = QPushButton("导入图片文件夹…")
+        self.import_button.clicked.connect(self._choose_folder)
+        layout.addWidget(self.import_button)
+
+        self.list_widget = QListWidget()
+        self.list_widget.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.list_widget.setUniformItemSizes(True)
+        self.list_widget.currentRowChanged.connect(self._on_row_changed)
+        layout.addWidget(self.list_widget, 1)
+        return panel
+
+    def _build_canvas(self) -> QWidget:
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+
+        self.view = ImageView()
+        self.view.boxClicked.connect(self._on_box_clicked)
+        layout.addWidget(self.view, 1)
+
+        bar = QHBoxLayout()
+        self.prev_button = QPushButton("← 上一张")
+        self.prev_button.clicked.connect(lambda: self._step(-1))
+        self.next_button = QPushButton("下一张 →")
+        self.next_button.clicked.connect(lambda: self._step(1))
+        self.delete_button = QPushButton("删除选中框 (Delete)")
+        self.delete_button.clicked.connect(self._delete_selected)
+        self.clear_button = QPushButton("删除本图全部框")
+        self.clear_button.clicked.connect(self._delete_all)
+        self.save_button = QPushButton("保存并下一张 (S)")
+        self.save_button.clicked.connect(lambda: self._save_current(advance=True))
+        self.save_button.setDefault(True)
+
+        for widget in (
+            self.prev_button,
+            self.next_button,
+            self.delete_button,
+            self.clear_button,
+        ):
+            bar.addWidget(widget)
+        bar.addStretch(1)
+        bar.addWidget(self.save_button)
+        layout.addLayout(bar)
+
+        self.hint_label = QLabel("点框选中，Delete 删除；S 保存并下一张；滚轮缩放，双击回正")
+        self.hint_label.setStyleSheet("color: #6b7280;")
+        layout.addWidget(self.hint_label)
+        return panel
+
+    def _bind_shortcuts(self) -> None:
+        for keys, slot in (
+            ("S", lambda: self._save_current(advance=True)),
+            ("Delete", self._delete_selected),
+            ("Left", lambda: self._step(-1)),
+            ("Right", lambda: self._step(1)),
+        ):
+            shortcut = QShortcut(QKeySequence(keys), self)
+            shortcut.setContext(Qt.WindowShortcut)
+            shortcut.activated.connect(slot)
+
+    # ------------------------------------------------------------- 导入
+    def _choose_folder(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "选择图片文件夹")
+        if not folder:
+            return
+        self._open_folder(Path(folder))
+
+    def _open_folder(self, folder: Path) -> None:
+        images = list_images(folder)
+        if not images:
+            QMessageBox.information(
+                self,
+                "没有图片",
+                f"{folder}\n\n只导入文件夹顶层的 .jpg / .jpeg / .png。",
+            )
+            return
+
+        self._paths = resolve(folder)
+        self._store = DraftStore.load(self._paths.draft_file)
+        self._cache.clear()
+        self._index = -1
+        self._boxes = []
+        self._dirty = False
+        self._items = []
+        self._row_of = {}
+
+        for path in images:
+            rel = self._paths.rel_of(path)
+            item = ImageItem(path=path, rel=rel)
+            self._apply_status(item)
+            self._row_of[rel] = len(self._items)
+            self._items.append(item)
+
+        self.list_widget.blockSignals(True)
+        self.list_widget.clear()
+        for item in self._items:
+            widget_item = QListWidgetItem(self._format_item(item))
+            widget_item.setForeground(STATUS_COLORS[item.status])
+            widget_item.setToolTip(item.rel)
+            self.list_widget.addItem(widget_item)
+        self.list_widget.blockSignals(False)
+
+        self.setWindowTitle(f"{APP_NAME} — {folder.name}")
+        if self._paths.fell_back:
+            self.statusBar().showMessage(f"图片目录不可写，标注与草稿已回落到 {self._paths.root}", 15000)
+        self._refresh_stats()
+        self._goto(0)
+
+    # ------------------------------------------------------------- 列表
+    @staticmethod
+    def _format_item(item: ImageItem) -> str:
+        return f"{item.name}   · {item.status.label}"
+
+    def _format_status_only(self, item: ImageItem) -> None:
+        row = self._row_of.get(item.rel, -1)
+        if row < 0:
+            return
+        widget_item = self.list_widget.item(row)
+        if widget_item is None:
+            return
+        widget_item.setText(self._format_item(item))
+        widget_item.setForeground(STATUS_COLORS[item.status])
+
+    def _apply_status(self, item: ImageItem) -> None:
+        assert self._store is not None and self._paths is not None
+        entry = self._store.get(item.rel)
+        item.entry = entry
+        has_txt = self._paths.label_file(item.path).exists()
+        if entry and entry.saved:
+            item.status = ImageStatus.SAVED
+        elif entry and entry.edited:
+            item.status = ImageStatus.EDITED
+        elif entry is not None:
+            item.status = ImageStatus.PREDICTED
+        elif has_txt:
+            item.status = ImageStatus.SAVED
+        else:
+            item.status = ImageStatus.PENDING
+
+    def _refresh_stats(self) -> None:
+        if not self._items:
+            self._stats_label.setText("尚未导入图片")
+            return
+        counts = {status: 0 for status in ImageStatus}
+        for item in self._items:
+            counts[item.status] += 1
+        self._stats_label.setText(
+            "共 {total} 张 · 已保存 {saved} · 未保存 {edited} · 已预标注 {pred} · 待预标注 {pend}".format(
+                total=len(self._items),
+                saved=counts[ImageStatus.SAVED],
+                edited=counts[ImageStatus.EDITED],
+                pred=counts[ImageStatus.PREDICTED],
+                pend=counts[ImageStatus.PENDING],
+            )
+        )
+
+    def _on_row_changed(self, row: int) -> None:
+        if row < 0 or row == self._index:
+            return
+        if not self._confirm_discard():
+            self.list_widget.blockSignals(True)
+            self.list_widget.setCurrentRow(self._index)
+            self.list_widget.blockSignals(False)
+            return
+        self._goto(row, prompt=False)
+
+    # ------------------------------------------------------------- 切换
+    def _step(self, delta: int) -> None:
+        if not self._items:
+            return
+        target = self._index + delta
+        if target < 0 or target >= len(self._items):
+            return
+        if not self._confirm_discard():
+            return
+        self._goto(target, prompt=False)
+
+    def _confirm_discard(self) -> bool:
+        """当前图有未保存的删除操作时拦一下。返回 True 表示可以继续。"""
+        if not self._dirty:
+            return True
+        answer = QMessageBox.question(
+            self,
+            "还有未保存的修改",
+            f"{self._current_item().name if self._current_item() else ''} 删过框但还没保存，保存吗？",
+            QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
+            QMessageBox.Save,
+        )
+        if answer == QMessageBox.Save:
+            return self._save_current(advance=False)
+        if answer == QMessageBox.Discard:
+            self._dirty = False
+            return True
+        return False
+
+    def _current_item(self) -> ImageItem | None:
+        if 0 <= self._index < len(self._items):
+            return self._items[self._index]
+        return None
+
+    def _goto(self, row: int, prompt: bool = True) -> None:
+        if not (0 <= row < len(self._items)):
+            return
+        self._index = row
+        item = self._items[row]
+        self._dirty = False
+
+        self.list_widget.blockSignals(True)
+        self.list_widget.setCurrentRow(row)
+        self.list_widget.blockSignals(False)
+
+        image = self._load_image(item)
+        if image is None:
+            self.view.clear_image()
+            self._boxes = []
+            self._size = (0, 0)
+            self.view.set_boxes([])
+            self._update_actions()
+            return
+
+        self.view.set_image(image)
+        self._boxes = list(item.entry.boxes) if item.entry else []
+        self.view.set_boxes(self._boxes)
+        self._update_actions()
+
+    def _load_image(self, item: ImageItem) -> QImage | None:
+        key = str(item.path)
+        cached = self._cache.get(key)
+        if cached is not None:
+            self._cache.move_to_end(key)
+            self._size = (cached.width(), cached.height())
+            return cached
+        try:
+            bgr = load_bgr(item.path)
+        except ImageLoadError as exc:
+            QMessageBox.warning(self, "读图失败", str(exc))
+            return None
+        image = bgr_to_qimage(bgr)
+        self._cache[key] = image
+        self._size = (image.width(), image.height())
+        while len(self._cache) > IMAGE_CACHE_SIZE:
+            self._cache.popitem(last=False)
+        return image
+
+    def _update_actions(self) -> None:
+        has_image = self._current_item() is not None
+        running = self._worker is not None and self._worker.isRunning()
+        for widget in (self.delete_button, self.clear_button, self.save_button):
+            widget.setEnabled(has_image and not running)
+        self.prev_button.setEnabled(has_image and self._index > 0)
+        self.next_button.setEnabled(has_image and self._index < len(self._items) - 1)
+        self.start_button.setEnabled(bool(self._items) and not running)
+        self.stop_button.setEnabled(running)
+
+    # ------------------------------------------------------------- 编辑
+    def _on_box_clicked(self, index: int) -> None:
+        if index >= 0:
+            self.statusBar().showMessage(f"已选中：{self._boxes[index].caption()}", 3000)
+
+    def _delete_selected(self) -> None:
+        if not self._boxes or self._index < 0:
+            return
+        selected = self.view.selected_index()
+        if selected < 0 or selected >= len(self._boxes):
+            self.statusBar().showMessage("先用鼠标点一个框，再按 Delete", 3000)
+            return
+        removed = self._boxes.pop(selected)
+        self._mark_dirty(f"已删除 {removed.caption()}")
+        self.view.set_boxes(self._boxes)
+
+    def _delete_all(self) -> None:
+        if not self._boxes:
+            return
+        answer = QMessageBox.question(
+            self,
+            "删除本图全部框",
+            f"确定删除当前图片的全部 {len(self._boxes)} 个框吗？此操作不可撤销（保存前可以用取消离开本图）。",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        self._boxes = []
+        self._mark_dirty("已清空本图全部框")
+        self.view.set_boxes(self._boxes)
+
+    def _mark_dirty(self, message: str) -> None:
+        item = self._current_item()
+        if item is None:
+            return
+        item.dirty = True
+        self._dirty = True
+        item.status = ImageStatus.EDITED
+        self._format_status_only(item)
+        self.statusBar().showMessage(message, 3000)
+        self._refresh_stats()
+
+    # ------------------------------------------------------------- 保存
+    def _save_current(self, advance: bool) -> bool:
+        item = self._current_item()
+        if item is None or self._store is None or self._paths is None:
+            return False
+        width, height = self._size
+        if width <= 0 or height <= 0:
+            QMessageBox.warning(self, "无法保存", "当前图片没有正确加载，先换一张再回来。")
+            return False
+        write_labels(self._paths.label_file(item.path), self._boxes, width, height)
+        self._store.set_boxes(item.rel, self._boxes, width, height)
+        self._store.mark_saved(item.rel)
+        self._store.save()
+        item.entry = self._store.get(item.rel)
+        item.dirty = False
+        item.status = ImageStatus.SAVED
+        self._format_status_only(item)
+        self._dirty = False
+        self._refresh_stats()
+        self.statusBar().showMessage(f"已保存 {self._paths.label_file(item.path).name}（{len(self._boxes)} 个框）", 4000)
+        if advance:
+            if self._index + 1 < len(self._items):
+                self._goto(self._index + 1)
+            else:
+                self.statusBar().showMessage("已经是最后一张", 4000)
+        return True
+
+    # ------------------------------------------------------------- 预标注
+    def _browse_model(self) -> None:
+        filename, _ = QFileDialog.getOpenFileName(self, "选择权重文件", "", "PyTorch 权重 (*.pt)")
+        if filename:
+            self.model_combo.setCurrentText(filename)
+
+    def _detector_settings(self) -> tuple[str, float, int, str]:
+        model = self.model_combo.currentText().strip() or DEFAULT_MODEL
+        conf = float(self.conf_spin.value())
+        imgsz = int(self.imgsz_combo.currentText())
+        device = self.device_combo.currentText()
+        return model, conf, imgsz, device
+
+    def _start_batch(self) -> None:
+        if not self._items or self._store is None:
+            QMessageBox.information(self, "还没有图片", "先导入一个图片文件夹。")
+            return
+        model, conf, imgsz, device = self._detector_settings()
+
+        detector = Detector(model, conf=conf, imgsz=imgsz, device=device)
+        problem = detector.validate_weights()
+        if problem:
+            QMessageBox.critical(self, "模型路径有问题", problem)
+            return
+
+        # 模型在线程里加载：首次下载权重可能要几分钟，绝不能压在主线程上
+        self._detector = detector
+        items = [(item.path, item.rel) for item in self._items]
+        worker = BatchWorker(
+            items,
+            detector,
+            self._store,
+            force=self.force_check.isChecked(),
+            conf=conf,
+            imgsz=imgsz,
+            parent=self,
+        )
+        worker.loading.connect(self._on_model_loading)
+        worker.progressed.connect(self._on_progress)
+        worker.completed.connect(self._on_batch_completed)
+        worker.crashed.connect(self._on_batch_crashed)
+        worker.finished.connect(self._on_worker_finished)
+        self._worker = worker
+        self.progress.setRange(0, 0)  # 模型加载期间显示忙碌态
+        self.progress.setValue(0)
+        self.progress_label.setText(f"使用 {detector.display_name} · 共 {len(items)} 张 · 准备中…")
+        self._update_actions()
+        worker.start()
+
+    def _stop_batch(self) -> None:
+        if self._worker is not None:
+            self._worker.stop()
+            self.progress_label.setText("正在停止…（当前这张跑完就停）")
+
+    def _on_model_loading(self, message: str) -> None:
+        self.progress_label.setText(message)
+
+    def _on_progress(self, index: int, total: int, name: str, state: str, message: str) -> None:
+        if self.progress.maximum() != total:
+            self.progress.setRange(0, total)
+        self.progress.setValue(index)
+        arrow = {"done": "✓", "skipped": "↷", "failed": "!"}.get(state, "·")
+        self.progress_label.setText(f"{arrow} {index}/{total} {name} — {message}")
+        if state == "done":
+            item = self._items[index - 1] if 0 <= index - 1 < len(self._items) else None
+            if item is not None and self._store is not None:
+                item.entry = self._store.get(item.rel)
+                item.status = ImageStatus.PREDICTED
+                self._format_status_only(item)
+                self._refresh_stats()
+                if self._index == index - 1 and not self._dirty:
+                    self._boxes = list(item.entry.boxes) if item.entry else []
+                    self.view.set_boxes(self._boxes)
+
+    def _on_batch_completed(self, summary) -> None:
+        if self.progress.maximum() == 0:
+            self.progress.setRange(0, max(1, summary.total))
+        if summary.stopped:
+            text = f"已停止：处理 {summary.done} 张，跳过 {summary.skipped} 张，失败 {summary.failed} 张"
+        else:
+            text = f"预标注完成：处理 {summary.done} 张，跳过 {summary.skipped} 张，失败 {summary.failed} 张"
+        self.progress_label.setText(text)
+        self.statusBar().showMessage(text, 15000)
+        if summary.failures:
+            preview = "\n".join(f"{name}：{msg}" for name, msg in summary.failures[:8])
+            QMessageBox.warning(self, "部分图片预标注失败", f"{len(summary.failures)} 张失败：\n\n{preview}")
+        self._reload_draft()
+
+    def _on_batch_crashed(self, message: str) -> None:
+        self.progress.setRange(0, 1)
+        self.progress.setValue(0)
+        self.progress_label.setText("预标注中断")
+        QMessageBox.critical(self, "预标注失败", message)
+        self._reload_draft()
+
+    def _on_worker_finished(self) -> None:
+        worker = self._worker
+        self._worker = None
+        if worker is not None:
+            worker.deleteLater()
+        self._update_actions()
+
+    def _reload_draft(self) -> None:
+        if self._paths is None or not self._items:
+            return
+        self._store = DraftStore.load(self._paths.draft_file)
+        current = self._current_item()
+        for item in self._items:
+            self._apply_status(item)
+        for item in self._items:
+            self._format_status_only(item)
+        self._refresh_stats()
+        if current is not None and not self._dirty:
+            self._boxes = list(current.entry.boxes) if current.entry else []
+            self.view.set_boxes(self._boxes)
+
+    # ------------------------------------------------------------- 关闭
+    def closeEvent(self, event) -> None:  # noqa: N802
+        if self._worker is not None and self._worker.isRunning():
+            answer = QMessageBox.question(
+                self,
+                "预标注还在跑",
+                "后台还在预标注，直接退出会丢掉这一张之后的结果（已处理的会留下）。退出吗？",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                event.ignore()
+                return
+            self._worker.stop()
+            self._worker.wait(8000)
+        if not self._confirm_discard():
+            event.ignore()
+            return
+        if self._store is not None:
+            try:
+                self._store.save()
+            except OSError:
+                pass
+        event.accept()

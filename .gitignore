@@ -2,3 +2,6 @@
 .venv/
 __pycache__/
 *.pyc
+
+# 权重不入库（yolo11s.pt 约 19MB，首次运行会在当前目录生成）
+*.pt

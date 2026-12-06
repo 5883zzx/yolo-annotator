@@ -1,1 +1,103 @@
 # yolo-annotator
+
+PC 端批量图片预标注工具：导入一个文件夹 → YOLO11 在后台生成预标注框 → 逐张审核删掉误检 → 导出 YOLO 格式 txt。
+
+为杂草这类"目标多、误检多、人工只需要删框"的数据集设计。不做手动画框、不做拖拽调整、不做通用标注平台。
+
+## 功能
+
+- 批量导入文件夹顶层的 `.jpg` / `.jpeg` / `.png`
+- 后台线程跑 YOLO11（默认 `yolo11s.pt`，可换 `yolo11m.pt` 或任意本地 `.pt`），带进度条，主界面不卡
+- 左侧列表显示每张图的审核状态，支持上一张 / 下一张
+- 点选框（重叠时选面积最小的那个），`Delete` 删除；「删除本图全部框」二次确认
+- `S` 保存并下一张，写 `labels/<同名>.txt`
+- 预标注结果缓存为 JSON 草稿，审核只读写草稿与 txt，绝不重复跑模型
+- 切换图片 / 关闭窗口时，有未保存的删除会弹窗拦一下
+
+## 安装
+
+需要 Python 3.10+（开发机为 3.12）。
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+国内网络卡住时加清华源：
+
+```powershell
+pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+```
+
+`ultralytics` 会顺带装上 CPU 版 torch（约 130MB 下载）。要 GPU 推理，按
+[PyTorch 官网](https://pytorch.org/get-started/locally/) 的 CUDA 版本重装 torch。
+2GB 显存的小卡（如 MX250）上，CPU 往往比 GPU 更稳，界面里选 `cpu` 即可。
+
+## 运行
+
+```powershell
+python app.py
+```
+
+首次用 `yolo11s.pt` 会联网下载权重（约 19MB），之后离线可用。权重文件会落在当前目录。
+
+## 首次运行下载权重失败怎么办
+
+有些网络环境（公司代理、证书链不全）下 ultralytics 自动下载会报
+`SSLCertVerificationError` / `CRYPT_E_NO_REVOCATION_CHECK`。手动下载一样的效果：
+
+```powershell
+curl.exe --ssl-no-revoke -L -o yolo11s.pt https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo11s.pt
+```
+
+或者从任意能上网的机器下载 `yolo11s.pt`，放进项目根目录，或点界面上的「浏览…」选中它。
+权重文件已经加进 `.gitignore`，不会误提交。
+
+## 输出
+
+以图片目录 `D:\data\weeds\` 为例：
+
+```
+D:\data\weeds\
+├── 0001.jpg
+├── 0002.jpg
+├── labels\
+│   ├── 0001.txt            ← YOLO 标注：cls xc yc w h（归一化）
+│   └── 0002.txt
+└── .annotator\
+    └── drafts.json         ← 草稿：每张图的框、类别、是否人工改过
+```
+
+- txt 每行 `class_id x_center y_center width height`，坐标归一化到 0~1，按原图像素框换算。
+- 没有目标也要保存一张空 txt —— 这是"审核过、确认无目标"的合法表达，训练时是负样本。
+- 图片目录不可写（只读盘 / 网络盘）时，`labels/` 与草稿整体回落到
+  `%LOCALAPPDATA%\yolo-annotator\<目录哈希>\`，并在该目录留下 `source.txt` 记录原始路径。
+
+## 快捷键
+
+| 键 | 作用 |
+| --- | --- |
+| `S` | 保存并下一张 |
+| `Delete` | 删除选中的框 |
+| `←` / `→` | 上一张 / 下一张 |
+| 滚轮 | 缩放 |
+| 双击画布 | 回到适应窗口 |
+
+## 几个刻意的取舍
+
+- **重跑不覆盖人工修改**：草稿里被删过框的图（`edited`）在再次「开始预标注」时自动跳过，
+  想全部重来才勾「强制重跑已人工修改的图」。删半小时的框不该被一次手滑抹掉。
+- **类别来自模型本身**：`class_id` 就是模型的输出索引，换自定义杂草权重后不需要改代码。
+  若以后要按 `classes.txt` 的名字重新映射，只改 `src/yolo_annotator/classmap.py`。
+- **预标注期间锁定编辑**：批处理跑着的时候可以翻图，但删除/保存按钮暂时不可用，避免和后台线程抢同一份草稿。
+- **只导入顶层图片**：不做递归扫描，避免 `labels/`、缓存目录被误当数据。
+
+## 测试
+
+```powershell
+pip install pytest
+python -m pytest
+```
+
+单元测试不加载 torch、不建窗口，只覆盖坐标换算、草稿读写、路径回落、批处理策略。
