@@ -44,9 +44,9 @@ from ..config import (
 from ..detector import Detector
 from ..draft import DraftStore
 from ..imageio import ImageLoadError, load_bgr
-from ..labels import write_labels
 from ..models import Box, ImageItem, ImageStatus
 from ..paths import AnnotationPaths, list_images, resolve
+from ..review import save_review
 from .image_view import ImageView
 from .qtutil import bgr_to_qimage
 from .worker import BatchWorker
@@ -521,10 +521,16 @@ class MainWindow(QMainWindow):
         if width <= 0 or height <= 0:
             QMessageBox.warning(self, "无法保存", "当前图片没有正确加载，先换一张再回来。")
             return False
-        write_labels(self._paths.label_file(item.path), self._boxes, width, height)
-        self._store.set_boxes(item.rel, self._boxes, width, height)
-        self._store.mark_saved(item.rel)
-        if not self._save_draft():
+        try:
+            label_file = save_review(
+                self._paths, self._store, item.path, item.rel, self._boxes, width, height
+            )
+        except OSError as exc:
+            QMessageBox.warning(
+                self,
+                "保存失败",
+                f"txt 或草稿没写进去，改动暂时只留在内存里：{exc}",
+            )
             return False
         item.entry = self._store.get(item.rel)
         item.dirty = False
@@ -532,7 +538,7 @@ class MainWindow(QMainWindow):
         self._format_status_only(item)
         self._dirty = False
         self._refresh_stats()
-        self.statusBar().showMessage(f"已保存 {self._paths.label_file(item.path).name}（{len(self._boxes)} 个框）", 4000)
+        self.statusBar().showMessage(f"已保存 {label_file.name}（{len(self._boxes)} 个框）", 4000)
         if advance:
             if self._index + 1 < len(self._items):
                 self._goto(self._index + 1)

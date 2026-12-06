@@ -24,8 +24,15 @@ def test_degenerate_box_is_dropped():
 
 
 def test_degenerate_box_is_dropped_from_text():
-    boxes = [make_box(0, 0, 10, 10), make_box(5, 5, 5, 9)]
-    assert len(to_text(boxes, 10, 10).splitlines()) == 1
+    """零宽、零高都算零面积：丢弃它们，但不影响留下的那行。"""
+    boxes = [
+        make_box(0, 0, 10, 10),
+        make_box(5, 5, 5, 9),   # 零宽
+        make_box(2, 2, 8, 2),   # 零高
+    ]
+    assert to_text(boxes, 10, 10).splitlines() == [
+        "0 0.500000 0.500000 1.000000 1.000000",
+    ]
 
 
 def test_text_uses_class_id_from_model():

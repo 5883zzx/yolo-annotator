@@ -71,6 +71,20 @@ def test_entry_keeps_model_meta_for_later_rerun(tmp_path):
     assert (entry.edited, entry.saved) == (False, False)
 
 
+def test_pixel_boxes_keep_one_decimal_and_version_after_reload(tmp_path):
+    path = tmp_path / "drafts.json"
+    store = DraftStore.load(path)
+    fractional = Box(cls_id=5, name="bus", conf=0.934, xyxy=(14.3, 227.0, 800.5, 739.2))
+    store.set_prediction("a.jpg", [fractional], 810, 1080, "yolo11s.pt", 0.25, 640)
+    store.save()
+
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["version"] == 1
+    entry = DraftStore.load(path).get("a.jpg")
+    assert entry is not None
+    assert entry.boxes[0].xyxy == (14.3, 227.0, 800.5, 739.2)
+
+
 def test_save_is_atomic_and_leaves_no_tmp(tmp_path):
     path = tmp_path / "drafts.json"
     store = DraftStore.load(path)

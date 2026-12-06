@@ -9,10 +9,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from yolo_annotator.draft import DraftStore
-from yolo_annotator.labels import write_labels
 from yolo_annotator.models import Box
 from yolo_annotator.paths import list_images, resolve
 from yolo_annotator.pipeline import run_batch
+from yolo_annotator.review import save_review
 
 
 def box(cls_id: int, xyxy, conf: float = 0.9, name: str = "person") -> Box:
@@ -49,15 +49,13 @@ def test_walking_skeleton_prelabel_delete_save(tmp_path):
     # 内存里始终是原图像素 xyxy，不做归一化
     assert entry.boxes[0].xyxy == (10.0, 20.0, 110.0, 220.0)
 
-    # 审核：删掉零面积误检，保存
+    # 审核：删掉零面积误检，然后走真实的保存入口
     kept = [entry.boxes[0], entry.boxes[2]]
     store.set_boxes(rel, kept, entry.width, entry.height)
     store.mark_edited(rel)
-    label_file = paths.label_file(items[0][0])
-    write_labels(label_file, kept, entry.width, entry.height)
-    store.mark_saved(rel)
-    store.save()
+    label_file = save_review(paths, store, items[0][0], rel, kept, entry.width, entry.height)
 
+    assert label_file == paths.label_file(items[0][0])
     assert label_file.parent.name == "labels"
     assert label_file.name == "001 图.txt"
     assert label_file.read_text(encoding="utf-8").splitlines() == [
@@ -65,14 +63,14 @@ def test_walking_skeleton_prelabel_delete_save(tmp_path):
         "2 0.125000 0.062500 0.250000 0.125000",
     ]
 
+    # 保存不改变内存坐标：仍然是原图像素 xyxy
+    assert [b.xyxy for b in kept] == [(10.0, 20.0, 110.0, 220.0), (0.0, 0.0, 50.0, 50.0)]
+
     # 删光全部框后保存，写出空 txt（合法的“审核过、无目标”）
     second = items[1][1]
-    empty_file = paths.label_file(items[1][0])
-    write_labels(empty_file, [], 200, 400)
     store.set_boxes(second, [], 200, 400)
     store.mark_edited(second)
-    store.mark_saved(second)
-    store.save()
+    empty_file = save_review(paths, store, items[1][0], second, [], 200, 400)
     assert empty_file.read_text(encoding="utf-8") == ""
 
     # 重启应用后读回同样的框、尺寸与标记
