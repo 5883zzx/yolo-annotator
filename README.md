@@ -51,6 +51,23 @@ python app.py
 curl.exe --ssl-no-revoke -L -o yolo11s.pt https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo11s.pt
 ```
 
+或者直接用仓库里的脚本，一条命令把界面下拉里的三个权重补齐（已存在且校验通过会跳过）：
+
+```powershell
+.\download_weights.ps1
+```
+
+只补某一个、或强制重下：
+
+```powershell
+.\download_weights.ps1 -Models yolo11m.pt
+.\download_weights.ps1 -Force
+```
+
+脚本用 `curl.exe --ssl-no-revoke` 绕开证书吊销检查，下载后校验文件是不是完整的权重
+（代理劫持成 HTML 页面会被丢掉），失败时退出码非 0 并列出没下成的名字。
+`-BaseUrl` 可以换镜像地址。
+
 或者从任意能上网的机器下载 `yolo11s.pt`，放进项目根目录，或点界面上的「浏览…」选中它。
 权重文件已经加进 `.gitignore`，不会误提交。
 
