@@ -14,18 +14,22 @@ from .models import ImageEntry, ImageItem, ImageStatus
 
 EMPTY_TEXT = "尚未导入图片"
 
+# 状态栏只列规格要求的三个数；已预标注 = 总数 - 其余三项，行内仍然显示。
+_SUMMARY_ORDER = (ImageStatus.SAVED, ImageStatus.EDITED, ImageStatus.PENDING)
+
 
 def derive_status(entry: ImageEntry | None, has_label_file: bool) -> ImageStatus:
     """由草稿条目 + 是否有同名 txt 推出四态之一。
 
-    有草稿条目时草稿说了算：已保存 > 人工修改未保存 > 已预标注。
-    重跑预标注会把 saved 归零，此时磁盘上的旧 txt 属于上一轮，不能再算「已保存」。
+    「已保存」要求两件事同时成立：草稿里 saved 为真，且 txt 真的在磁盘上。
+    txt 被外部删掉后不能再报已保存，按未保存处理，提醒人重新保存一次。
+    重跑预标注会把 saved 归零，此时磁盘上的旧 txt 属于上一轮，只算「已预标注」。
     没有草稿条目（只有 txt 的老数据）才用 txt 的存在性兜底。
     """
     if entry is not None:
-        if entry.saved:
+        if entry.saved and has_label_file:
             return ImageStatus.SAVED
-        if entry.edited:
+        if entry.saved or entry.edited:
             return ImageStatus.EDITED
         return ImageStatus.PREDICTED
     return ImageStatus.SAVED if has_label_file else ImageStatus.PENDING
@@ -40,15 +44,16 @@ def count_statuses(items: Iterable[ImageItem]) -> dict[ImageStatus, int]:
 
 
 def stats_text(items: Iterable[ImageItem]) -> str:
-    """状态栏文案；空列表给一句提示，而不是「共 0 张」。"""
+    """状态栏文案：共 N 张 · 已保存 x · 未保存 y · 待预标注 z。
+
+    文案里的标签统一取 ImageStatus.label，这里只决定顺序与排版；
+    空列表给一句提示，而不是「共 0 张」。
+    """
     rows = list(items)
     if not rows:
         return EMPTY_TEXT
     counts = count_statuses(rows)
-    return (
-        f"共 {len(rows)} 张 · "
-        f"已保存 {counts[ImageStatus.SAVED]} · "
-        f"未保存 {counts[ImageStatus.EDITED]} · "
-        f"已预标注 {counts[ImageStatus.PREDICTED]} · "
-        f"待预标注 {counts[ImageStatus.PENDING]}"
+    parts = " · ".join(
+        f"{status.label} {counts[status]}" for status in _SUMMARY_ORDER
     )
+    return f"共 {len(rows)} 张 · {parts}"

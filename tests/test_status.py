@@ -31,8 +31,13 @@ def test_saved_entry_is_saved():
     assert derive_status(entry(saved=True), has_label_file=True) is ImageStatus.SAVED
 
 
-def test_saved_wins_over_edited():
-    assert derive_status(entry(edited=True, saved=True), has_label_file=False) is ImageStatus.SAVED
+def test_saved_wins_over_edited_when_txt_is_on_disk():
+    assert derive_status(entry(edited=True, saved=True), has_label_file=True) is ImageStatus.SAVED
+
+
+def test_saved_without_txt_is_unsaved_again():
+    """草稿说存过，但 txt 被外部删了：不能再报已保存，提示重新保存。"""
+    assert derive_status(entry(saved=True), has_label_file=False) is ImageStatus.EDITED
 
 
 def test_txt_without_draft_is_saved_for_legacy_data():
@@ -68,7 +73,8 @@ def test_counts_follow_each_row_status():
 
 
 def test_stats_text_is_consistent_with_the_list():
-    assert stats_text(five_images()) == "共 5 张 · 已保存 2 · 未保存 1 · 已预标注 1 · 待预标注 1"
+    # 状态栏只列这三项；第 5 张是已预标注，所以三个数加起来比总数少 1。
+    assert stats_text(five_images()) == "共 5 张 · 已保存 2 · 未保存 1 · 待预标注 1"
 
 
 def test_stats_text_for_empty_list_is_a_hint_not_a_crash():
