@@ -47,6 +47,7 @@ from ..imageio import ImageLoadError, load_bgr
 from ..models import Box, ImageItem, ImageStatus
 from ..paths import AnnotationPaths, list_images, resolve
 from ..review import save_review
+from ..status import derive_status, stats_text
 from .image_view import ImageView
 from .qtutil import bgr_to_qimage
 from .worker import BatchWorker
@@ -301,33 +302,10 @@ class MainWindow(QMainWindow):
         entry = self._store.get(item.rel)
         item.entry = entry
         has_txt = self._paths.label_file(item.path).exists()
-        if entry and entry.saved:
-            item.status = ImageStatus.SAVED
-        elif entry and entry.edited:
-            item.status = ImageStatus.EDITED
-        elif entry is not None:
-            item.status = ImageStatus.PREDICTED
-        elif has_txt:
-            item.status = ImageStatus.SAVED
-        else:
-            item.status = ImageStatus.PENDING
+        item.status = derive_status(entry, has_txt)
 
     def _refresh_stats(self) -> None:
-        if not self._items:
-            self._stats_label.setText("尚未导入图片")
-            return
-        counts = {status: 0 for status in ImageStatus}
-        for item in self._items:
-            counts[item.status] += 1
-        self._stats_label.setText(
-            "共 {total} 张 · 已保存 {saved} · 未保存 {edited} · 已预标注 {pred} · 待预标注 {pend}".format(
-                total=len(self._items),
-                saved=counts[ImageStatus.SAVED],
-                edited=counts[ImageStatus.EDITED],
-                pred=counts[ImageStatus.PREDICTED],
-                pend=counts[ImageStatus.PENDING],
-            )
-        )
+        self._stats_label.setText(stats_text(self._items))
 
     def _on_row_changed(self, row: int) -> None:
         if row < 0 or row == self._index:
@@ -432,7 +410,9 @@ class MainWindow(QMainWindow):
 
     def _update_actions(self) -> None:
         has_image = self._current_item() is not None
-        running = self._worker is not None and self._worker.isRunning()
+        # 以「线程对象还在」为准：worker.start() 返回后 isRunning() 仍可能是 False，
+        # 那一瞬间按 isRunning() 判断会让删除/保存按钮在批处理期间保持可用。
+        running = self._worker is not None
         for widget in (self.delete_button, self.clear_button, self.save_button):
             widget.setEnabled(has_image and not running)
         self.prev_button.setEnabled(has_image and self._index > 0)
