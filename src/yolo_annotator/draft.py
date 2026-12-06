@@ -50,18 +50,18 @@ class DraftRecovery:
         if self.reason is RecoveryReason.UNREADABLE:
             return "草稿这次打不开（可能被占用或没有权限），本次从空草稿开始，原文件没有动"
         if self.reason is RecoveryReason.BROKEN_FILE:
-            kept = (
-                f"原文件已备份为 {self.backup.name}"
-                if self.backup is not None
-                else "原文件没能备份，保持不动"
-            )
-            return f"草稿损坏，{kept}，已从空草稿继续"
-        kept = (
-            f"原文件已备份为 {self.backup.name}"
-            if self.backup is not None
-            else "原文件没能备份"
-        )
-        return f"草稿里有 {self.dropped_entries} 条记录读不出来，已跳过（{kept}）"
+            note = self._backup_note("没能备份，原文件保持不动")
+            return f"草稿损坏，{note}，已从空草稿继续"
+        if self.reason is RecoveryReason.BAD_ENTRIES:
+            note = self._backup_note("没能备份，原文件保持不动")
+            return f"草稿里有 {self.dropped_entries} 条记录读不出来，已跳过（{note}）"
+        raise ValueError(f"未知的草稿自救原因：{self.reason!r}")
+
+    def _backup_note(self, when_missing: str) -> str:
+        """备份落在哪；没备份成就把给定的实话原样说出来。"""
+        if self.backup is not None:
+            return f"原文件已备份为 {self.backup.name}"
+        return when_missing
 
 
 def _backup_path(path: Path, stamp: str | None = None) -> Path:
@@ -115,7 +115,7 @@ class DraftStore:
         if not isinstance(raw, dict):
             return cls._from_broken_file(path)
 
-        records = cls._image_records(path, raw)
+        records = cls._image_records(raw)
         if records is None:
             return cls._from_broken_file(path)
 
@@ -139,7 +139,7 @@ class DraftStore:
         )
 
     @staticmethod
-    def _image_records(path: Path, raw: dict) -> dict | None:
+    def _image_records(raw: dict) -> dict | None:
         """取出逐图记录。返回 None 表示形状坏到没法用，交给坏文件流程。
 
         没有 images 字段（或为 null）就当空草稿：里面没有任何一条记录，

@@ -95,7 +95,7 @@ def test_save_is_atomic_and_leaves_no_tmp(tmp_path):
     assert list(tmp_path.glob("*.tmp")) == []
 
 
-# ---------------------------------------------------------------- 坏草稿自愈
+# ---------------------------------------------------------------- 草稿自救
 # "草稿被改坏"不止是 JSON 语法错：手改、半截写入、格式迁移都可能留下
 # 「能解析但形状不对」的内容，同样不能让人丢掉整批进度或让界面崩掉。
 
@@ -240,7 +240,52 @@ def test_backup_failure_is_reported_and_the_original_is_left_alone(tmp_path, mon
     text = store.recovery.describe()
     assert text, "自救必须说出来，静默清空和崩溃一样糟"
     assert "没能备份" in text
+    assert "保持不动" in text
     assert path.read_text(encoding="utf-8") == "{ broken", "没备份成就别动原文件"
+
+
+def test_dropped_entries_are_backed_up_even_when_only_some_records_are_bad(tmp_path):
+    """坏记录也要留证据：丢掉的那几条只在备份里，下一次 save 会覆盖原文件。"""
+    path = tmp_path / "drafts.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "images": {
+                    "ok.jpg": {"w": 10, "h": 10, "boxes": []},
+                    "bad.jpg": "oops",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    store = DraftStore.load(path)
+
+    assert store.recovery.reason is RecoveryReason.BAD_ENTRIES
+    assert store.recovery.backup is not None
+    assert "bad.jpg" in store.recovery.backup.read_text(encoding="utf-8")
+
+
+def test_bad_entries_backup_failure_says_the_original_stays_put(tmp_path, monkeypatch):
+    from yolo_annotator import draft as draft_module
+
+    def blocked(*_args, **_kwargs):
+        raise OSError("文件被别的程序占用")
+
+    path = tmp_path / "drafts.json"
+    payload = json.dumps({"version": 1, "images": {"ok.jpg": {}, "bad.jpg": "oops"}})
+    path.write_text(payload, encoding="utf-8")
+    monkeypatch.setattr(draft_module.shutil, "copyfile", blocked)
+
+    store = DraftStore.load(path)
+
+    assert list(store.images) == ["ok.jpg"]
+    text = store.recovery.describe()
+    assert "1 条" in text
+    assert "没能备份" in text
+    assert "保持不动" in text
+    assert path.read_text(encoding="utf-8") == payload
 
 
 def test_recovery_description_names_the_backup_for_the_user(tmp_path):
