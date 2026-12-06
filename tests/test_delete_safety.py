@@ -40,6 +40,6 @@ def test_edited_flag_stays_after_save(tmp_path):
 
     entry = DraftStore.load(path).get("a.jpg")
     assert entry is not None
-    assert entry.edited is True, "保存后仍要记住这是人工改过的图，重跑才会跳过"
+    assert entry.edited is True, "保存后仍要记住这张图是人工修改，重跑才会跳过"
     assert entry.saved is True
     assert len(entry.boxes) == 1

@@ -353,8 +353,8 @@ class MainWindow(QMainWindow):
     def _confirm_discard(self) -> bool:
         """当前图有未保存的删除操作时拦一下。返回 True 表示可以继续。
 
-        删除发生时已经写进草稿，所以「暂不保存」只是不写 txt，草稿里的改动保留；
-        真正会丢改动的是「留下」（取消），此时图片不切换、草稿不变。
+        删除发生时已经写进草稿，所以「暂不保存」只是不写 txt，草稿里的框保留；
+        「留下」（取消）则图片不切换、草稿保持不变。
         """
         if not self._dirty:
             return True
@@ -462,7 +462,7 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self,
             "删除本图全部框",
-            f"确定删除当前图片的全部 {len(self._boxes)} 个框吗？此操作不可撤销（保存前可以用取消离开本图）。",
+            f"确定删除当前图片的全部 {len(self._boxes)} 个框吗？删除会立刻记为人工修改，不能撤销。",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )
@@ -492,17 +492,25 @@ class MainWindow(QMainWindow):
         if self._store is None:
             return
         width, height = self._size
-        self._store.set_boxes(item.rel, self._boxes, width, height)
+        item.entry = self._store.set_boxes(item.rel, self._boxes, width, height)
         self._store.mark_edited(item.rel)
+        item.entry = self._store.get(item.rel)
+        self._save_draft()
+
+    def _save_draft(self) -> bool:
+        """把草稿写到磁盘；失败时提示并返回 False，改动只留在内存里。"""
+        if self._store is None:
+            return False
         try:
             self._store.save()
         except OSError as exc:
             QMessageBox.warning(
                 self,
                 "草稿写入失败",
-                f"这次删除暂时只留在内存里，退出应用会丢失：{exc}",
+                f"这次修改暂时只留在内存里，退出应用会丢失：{exc}",
             )
-        item.entry = self._store.get(item.rel)
+            return False
+        return True
 
     # ------------------------------------------------------------- 保存
     def _save_current(self, advance: bool) -> bool:
@@ -516,7 +524,8 @@ class MainWindow(QMainWindow):
         write_labels(self._paths.label_file(item.path), self._boxes, width, height)
         self._store.set_boxes(item.rel, self._boxes, width, height)
         self._store.mark_saved(item.rel)
-        self._store.save()
+        if not self._save_draft():
+            return False
         item.entry = self._store.get(item.rel)
         item.dirty = False
         item.status = ImageStatus.SAVED
