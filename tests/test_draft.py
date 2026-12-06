@@ -58,6 +58,19 @@ def test_mark_saved_clears_pending_edit_state(tmp_path):
     assert entry is not None and entry.saved is True
 
 
+
+def test_entry_keeps_model_meta_for_later_rerun(tmp_path):
+    path = tmp_path / "drafts.json"
+    store = DraftStore.load(path)
+    store.set_prediction("a.jpg", [box()], 100, 100, "yolo11s.pt", 0.25, 640)
+    store.save()
+
+    entry = DraftStore.load(path).get("a.jpg")
+    assert entry is not None
+    assert (entry.model, entry.conf, entry.imgsz) == ("yolo11s.pt", 0.25, 640)
+    assert (entry.edited, entry.saved) == (False, False)
+
+
 def test_save_is_atomic_and_leaves_no_tmp(tmp_path):
     path = tmp_path / "drafts.json"
     store = DraftStore.load(path)

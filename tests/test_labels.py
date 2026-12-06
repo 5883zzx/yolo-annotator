@@ -23,6 +23,11 @@ def test_degenerate_box_is_dropped():
     assert to_yolo_line(make_box(10, 10, 50, 50), img_w=0, img_h=100) is None
 
 
+def test_degenerate_box_is_dropped_from_text():
+    boxes = [make_box(0, 0, 10, 10), make_box(5, 5, 5, 9)]
+    assert len(to_text(boxes, 10, 10).splitlines()) == 1
+
+
 def test_text_uses_class_id_from_model():
     text = to_text([make_box(0, 0, 50, 50, cls_id=7, name="carrot")], 100, 100)
     assert text.splitlines() == ["7 0.250000 0.250000 0.500000 0.500000"]
