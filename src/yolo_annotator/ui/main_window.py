@@ -41,7 +41,7 @@ from ..config import (
     IMGSZ_CHOICES,
     MODEL_PRESETS,
 )
-from ..detector import Detector
+from ..detector import Detector, weights_problem
 from ..draft import DraftStore
 from ..imageio import ImageLoadError, load_bgr
 from ..models import Box, ImageItem, ImageStatus
@@ -75,7 +75,6 @@ class MainWindow(QMainWindow):
         self._boxes: list[Box] = []
         self._size: tuple[int, int] = (0, 0)
         self._dirty = False
-        self._detector: Detector | None = None
         self._worker: BatchWorker | None = None
         self._cache: OrderedDict[str, QImage] = OrderedDict()
         self._row_of: dict[str, int] = {}
@@ -274,7 +273,7 @@ class MainWindow(QMainWindow):
         for item in self._items:
             widget_item = QListWidgetItem(self._format_item(item))
             widget_item.setForeground(STATUS_COLORS[item.status])
-            widget_item.setToolTip(item.rel)
+            widget_item.setToolTip(self._tooltip(item))
             self.list_widget.addItem(widget_item)
         self.list_widget.blockSignals(False)
 
@@ -289,6 +288,13 @@ class MainWindow(QMainWindow):
     def _format_item(item: ImageItem) -> str:
         return f"{item.name}   · {item.status.label}"
 
+    @staticmethod
+    def _tooltip(item: ImageItem) -> str:
+        """列表行的悬停信息：失败原因只留在内存里，不写草稿。"""
+        if item.error:
+            return f"{item.rel}\n预标注失败：{item.error}"
+        return item.rel
+
     def _format_status_only(self, item: ImageItem) -> None:
         row = self._row_of.get(item.rel, -1)
         if row < 0:
@@ -298,6 +304,7 @@ class MainWindow(QMainWindow):
             return
         widget_item.setText(self._format_item(item))
         widget_item.setForeground(STATUS_COLORS[item.status])
+        widget_item.setToolTip(self._tooltip(item))
 
     def _apply_status(self, item: ImageItem) -> None:
         assert self._store is not None and self._paths is not None
@@ -547,22 +554,26 @@ class MainWindow(QMainWindow):
             return
         model, conf, imgsz, device = self._detector_settings()
 
-        detector = Detector(model, conf=conf, imgsz=imgsz, device=device)
-        problem = detector.validate_weights()
+        problem = weights_problem(model)
         if problem:
             QMessageBox.critical(self, "模型路径有问题", problem)
             return
 
-        # 模型在线程里加载：首次下载权重可能要几分钟，绝不能压在主线程上
-        self._detector = detector
+        # 校验只碰文件系统；模型实例由工作线程通过工厂创建、加载、推理，
+        # 界面线程连一个 Detector 引用都不持有。
+        def make_detector() -> Detector:
+            return Detector(model, conf=conf, imgsz=imgsz, device=device)
+
+        model_name = Path(model).name
         items = [(item.path, item.rel) for item in self._items]
         worker = BatchWorker(
             items,
-            detector,
+            make_detector,
             self._store,
             force=self.force_check.isChecked(),
             conf=conf,
             imgsz=imgsz,
+            model_name=model_name,
             parent=self,
         )
         worker.loading.connect(self._on_model_loading)
@@ -573,7 +584,7 @@ class MainWindow(QMainWindow):
         self._worker = worker
         self.progress.setRange(0, 0)  # 模型加载期间显示忙碌态
         self.progress.setValue(0)
-        self.progress_label.setText(f"使用 {detector.display_name} · 共 {len(items)} 张 · 准备中…")
+        self.progress_label.setText(f"使用 {model_name} · 共 {len(items)} 张 · 准备中…")
         self._update_actions()
         worker.start()
 
@@ -590,17 +601,26 @@ class MainWindow(QMainWindow):
             self.progress.setRange(0, total)
         self.progress.setValue(index)
         arrow = {"done": "✓", "skipped": "↷", "failed": "!"}.get(state, "·")
-        self.progress_label.setText(f"{arrow} {index}/{total} {name} — {message}")
-        if state == "done":
-            item = self._items[index - 1] if 0 <= index - 1 < len(self._items) else None
-            if item is not None and self._store is not None:
-                item.entry = self._store.get(item.rel)
-                item.status = ImageStatus.PREDICTED
-                self._format_status_only(item)
-                self._refresh_stats()
-                if self._index == index - 1 and not self._dirty:
-                    self._boxes = list(item.entry.boxes) if item.entry else []
-                    self.view.set_boxes(self._boxes)
+        self.progress_label.setText(f"{arrow} 已处理 {index}/{total} 张 · {name} — {message}")
+        item = self._items[index - 1] if 0 <= index - 1 < len(self._items) else None
+        if item is None:
+            return
+        if state == "failed":
+            # 记在行上：弹窗关掉之后还能悬停查看，不用记住是哪张
+            item.error = message
+            self._format_status_only(item)
+            return
+        if item.error:
+            item.error = ""
+            self._format_status_only(item)
+        if state == "done" and self._store is not None:
+            item.entry = self._store.get(item.rel)
+            item.status = ImageStatus.PREDICTED
+            self._format_status_only(item)
+            self._refresh_stats()
+            if self._index == index - 1 and not self._dirty:
+                self._boxes = list(item.entry.boxes) if item.entry else []
+                self.view.set_boxes(self._boxes)
 
     def _on_batch_completed(self, summary) -> None:
         if self.progress.maximum() == 0:
@@ -609,11 +629,17 @@ class MainWindow(QMainWindow):
             text = f"已停止：处理 {summary.done} 张，跳过 {summary.skipped} 张，失败 {summary.failed} 张"
         else:
             text = f"预标注完成：处理 {summary.done} 张，跳过 {summary.skipped} 张，失败 {summary.failed} 张"
+        if summary.failures:
+            text += "（悬停列表可看失败原因）"
         self.progress_label.setText(text)
         self.statusBar().showMessage(text, 15000)
         if summary.failures:
             preview = "\n".join(f"{name}：{msg}" for name, msg in summary.failures[:8])
-            QMessageBox.warning(self, "部分图片预标注失败", f"{len(summary.failures)} 张失败：\n\n{preview}")
+            QMessageBox.warning(
+                self,
+                "部分图片预标注失败",
+                f"{len(summary.failures)} 张失败（列表里悬停可查看原因）：\n\n{preview}",
+            )
         self._reload_draft()
 
     def _on_batch_crashed(self, message: str) -> None:

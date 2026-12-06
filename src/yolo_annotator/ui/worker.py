@@ -1,13 +1,14 @@
 """把模型加载与 pipeline.run_batch 塞进 QThread。
 
 界面线程只收信号，从不 import torch —— 这既是"预标注时界面不卡死"的全部秘密，
-也遵守 ultralytics 的"一个线程一个模型实例"约束：Detector 在这里创建、加载、使用。
+也遵守 ultralytics 的"一个线程一个模型实例"约束：Detector 由这个线程调用工厂创建、
+加载、推理，界面线程连引用都不持有。
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 from PySide6.QtCore import QThread, Signal
 
@@ -25,21 +26,23 @@ class BatchWorker(QThread):
     def __init__(
         self,
         items: Sequence[tuple[Path, str]],
-        detector,
+        detector_factory: Callable[[], object],
         store: DraftStore,
         *,
         force: bool,
         conf: float,
         imgsz: int,
+        model_name: str,
         parent=None,
     ):
         super().__init__(parent)
         self._items = list(items)
-        self._detector = detector
+        self._make_detector = detector_factory
         self._store = store
         self._force = force
         self._conf = conf
         self._imgsz = imgsz
+        self._model_name = model_name
         self._stop = False
 
     def stop(self) -> None:
@@ -50,8 +53,9 @@ class BatchWorker(QThread):
             if self._stop:
                 self.completed.emit(BatchSummary(total=len(self._items), stopped=True))
                 return
-            self.loading.emit(f"正在加载模型 {self._detector.display_name}（首次使用会联网下载权重）…")
-            self._detector.load()
+            self.loading.emit(f"正在加载模型 {self._model_name}（首次使用会联网下载权重）…")
+            detector = self._make_detector()
+            detector.load()
         except ModelUnavailable as exc:
             self.crashed.emit(str(exc))
             return
@@ -62,12 +66,12 @@ class BatchWorker(QThread):
         try:
             summary = run_batch(
                 self._items,
-                self._detector.detect,
+                detector.detect,
                 self._store,
                 force=self._force,
                 on_progress=self.progressed.emit,
                 should_stop=lambda: self._stop,
-                model_name=self._detector.display_name,
+                model_name=self._model_name,
                 conf=self._conf,
                 imgsz=self._imgsz,
             )

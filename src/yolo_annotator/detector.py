@@ -32,6 +32,20 @@ def _torch_available() -> bool:
     return True
 
 
+def weights_problem(weights: str | os.PathLike[str]) -> str | None:
+    """启动前的廉价检查：只碰文件系统，不 import torch。返回错误文案或 None。
+
+    放在模块级，是为了让界面线程不必先造一个 Detector 才能校验路径 ——
+    模型实例应当在线程里创建。
+    """
+    text = str(weights)
+    candidate = Path(text).expanduser()
+    looks_like_path = os.sep in text or "/" in text
+    if looks_like_path and not candidate.is_file():
+        return f"权重文件不存在：{candidate}"
+    return None
+
+
 class Detector:
     """一次加载，反复 predict。只能在单线程内使用。"""
 
@@ -56,11 +70,7 @@ class Detector:
     # ---------- 加载 ----------
     def validate_weights(self) -> str | None:
         """启动前的廉价检查：只碰文件系统，不 import torch。返回错误文案或 None。"""
-        candidate = Path(self.weights).expanduser()
-        looks_like_path = os.sep in self.weights or "/" in self.weights
-        if looks_like_path and not candidate.is_file():
-            return f"权重文件不存在：{candidate}"
-        return None
+        return weights_problem(self.weights)
 
     def load(self) -> "Detector":
         if self._model is not None:

@@ -157,6 +157,7 @@ class ImageItem:
     status: ImageStatus = ImageStatus.PENDING
     entry: ImageEntry | None = None
     dirty: bool = False
+    error: str = ""  # 最近一次预标注失败的原因；成功后清空，不进入草稿
 
     @property
     def name(self) -> str:

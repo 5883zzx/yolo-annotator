@@ -67,3 +67,37 @@ def test_stop_request_ends_batch_and_keeps_progress(tmp_path):
     assert summary.stopped is True
     assert summary.done == 2
     assert DraftStore.load(store.path).get("0.jpg") is not None
+
+
+def test_failed_image_is_recorded_and_absent_from_draft(tmp_path):
+    store = DraftStore.load(tmp_path / "drafts.json")
+    events = []
+
+    def flaky(path):
+        if path.name == "bad.jpg":
+            raise RuntimeError("解不开")
+        return [], 5, 5
+
+    items = [(tmp_path / "bad.jpg", "bad.jpg"), (tmp_path / "ok.jpg", "ok.jpg")]
+    summary = run_batch(items, flaky, store, on_progress=lambda *a: events.append(a))
+
+    assert summary.failures == [("bad.jpg", "RuntimeError: 解不开")]
+    assert "bad.jpg" not in DraftStore.load(store.path).images
+    assert "ok.jpg" in DraftStore.load(store.path).images
+    assert [e[3] for e in events] == ["failed", "done"]
+
+
+def test_stopped_batch_leaves_only_processed_images_on_disk(tmp_path):
+    store = DraftStore.load(tmp_path / "drafts.json")
+    items = [(tmp_path / f"{i}.jpg", f"{i}.jpg") for i in range(4)]
+    calls = []
+
+    def detect(path):
+        calls.append(path)
+        return [], 5, 5
+
+    summary = run_batch(items, detect, store, should_stop=lambda: len(calls) >= 2)
+
+    assert summary.stopped is True and summary.done == 2
+    assert sorted(DraftStore.load(store.path).images) == ["0.jpg", "1.jpg"]
+
