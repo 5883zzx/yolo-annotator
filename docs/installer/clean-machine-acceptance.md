@@ -424,16 +424,16 @@ Get-ChildItem $env:TEMP -Filter "_MEI*" -ErrorAction SilentlyContinue
 | A1 | 通过 | yolo-annotator-1.1.0-setup.exe + build-info.txt<br>D:\yolo-annotator\dist\installer\yolo-annotator-1.1.0-setup.exe<br>D:\yolo-annotator\dist\installer\build-info.txt |
 | A2 | 通过 | 与安装说明逐字一致<br>F17418B44D2B07C209273793EDC9A35525CB9D9DC438693B61951B7A0AD48306 |
 | A3 | 通过 | 227.9 MB, 体积在 197-241 MB 内<br>227.9 |
-| B1 | 通过 | C:\Users\zzx\AppData\Local\Programs\yolo-annotator, 40 秒 (已安装)<br>C:\Users\zzx\AppData\Local\Programs\yolo-annotator |
+| B1 | 通过 | C:\Users\zzx\AppData\Local\Programs\yolo-annotator, 35.2 秒 (已安装)<br>C:\Users\zzx\AppData\Local\Programs\yolo-annotator |
 | B2 | 通过 | 桌面快捷方式能打开并关闭<br>C:\Users\zzx\Desktop\YOLO 批量预标注工具.lnk<br>C:\Users\zzx\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\YOLO 批量预标注工具.lnk |
 | B3 | 通过 | YOLO 批量预标注工具 1.1.0 5883zzx |
 | B4 | 通过 | 这台机器没有构建树，B4 改为逐项核对清单文件并记录<br>C:\Users\zzx\AppData\Local\Programs\yolo-annotator |
 | B5 | 通过 | 安装目录里新增文件<br>+ |
-| C1 | 通过 | 桌面快捷方式能打开并关闭 (1.7 秒) (本会话没有可交互桌面: offline not set)<br>C:\Users\zzx\Desktop\YOLO 批量预标注工具.lnk<br>C:\Users\zzx\AppData\Local\Programs\yolo-annotator\yolo-annotator.exe |
+| C1 | 通过 | 桌面快捷方式能打开并关闭 (1.5 秒) (本会话没有可交互桌面: offline not set)<br>C:\Users\zzx\Desktop\YOLO 批量预标注工具.lnk<br>C:\Users\zzx\AppData\Local\Programs\yolo-annotator\yolo-annotator.exe |
 | C2 | 通过 | 三个权重都从安装目录离线加载<br>C:\Users\zzx\AppData\Local\yolo-annotator-acceptance\facts.json |
 | C3 | 通过 | 示例全部完成，行数与框数一致 (0 pre-annotation failures; 3/3 sample images pre-annotated; 01 image has 7 boxes (>= 5); 01 label exists with 7 line(s) = 7 pre-annotated box(es))<br>C:\Users\zzx\AppData\Local\yolo-annotator-acceptance\report\verify-ps1.log |
 | C4 | 通过 | 残留进程: 0; 残留 %TEMP%_MEI 目录: 0; verify.ps1 四条断言通过<br>C:\Users\zzx\AppData\Local\yolo-annotator-acceptance\report\verify-ps1.log |
-| C5 | 通过 | install 40 s / startup 1.7 s / samples 12.9 s |
+| C5 | 通过 | install 35.2 s / startup 1.5 s / samples 16 s |
 | D1 | 未执行 |  |
 | D2 | 未执行 |  |
 | D3 | 未执行 |  |
@@ -452,5 +452,5 @@ Get-ChildItem $env:TEMP -Filter "_MEI*" -ErrorAction SilentlyContinue
 | F5 | 未执行 |  |
 | F6 | 未执行 |  |
 
-- state: win11 @ 2026-12-07 19:41:10
+- state: win11 @ 2026-12-07 19:52:35
 <!-- acceptance:evidence:win11 end -->
