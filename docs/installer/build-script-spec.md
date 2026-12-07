@@ -1,0 +1,157 @@
+# build.ps1 构建脚本规格（v1）
+
+> 日期：2026-12-07 · wayfinder 票《构建脚本规格》#23。
+> 输入：《安装器选型与安装布局》#21 的 `.iss` 选项表、《盘点并裁剪安装内容》#25 §8 的裁剪项、《许可与第三方声明清单》#20 §7 的随包清单（票未关，本规格只约定目录契约，不定义清单内容）。
+> 本文件只定义步骤、契约与验收，不含实现代码；落地时按本文件写 `build.ps1` / `verify.ps1`。
+
+## 0. 一句话
+
+一条 `.\build.ps1` 从干净 venv 产出 `dist\installer\yolo-annotator-setup-1.1.0.exe`、`SHA256SUMS.txt` 和 `build-info.txt`；任一步失败即停，`dist\installer` 里不会出现半成品。
+
+## 1. 已定决策（2026-12-07，Q1–Q6 全部取推荐）
+
+| 决策 | 取值 |
+| --- | --- |
+| 构建环境 | 每次在 `build\venv` 新建干净 venv（Python 3.12 x64），装 `requirements.lock` + `requirements-build.txt` |
+| PyInstaller | 固定 `pyinstaller==6.22.3`，写进 `requirements-build.txt` |
+| Inno Setup | 7.1.1（64 位，无 MAX_PATH 限制）；构建机手动装一次，脚本只查找、不自动装 |
+| 自检强度 | `build.ps1` 做静态自检并阻断；E2E 冒烟另放 `verify.ps1`，发版前必须通过 |
+| 权重缺失 | 直接失败，提示先跑 `download_weights.ps1`；构建过程不下载权重 |
+| 产物目录 | 最终 `dist\installer\`；中间 `build\installer-stage\`、`build\installer-out\`；失败清理，`-KeepStage` 保留排查 |
+| 版本号 | 唯一来源 `src\yolo_annotator\__init__.py` 的 `__version__`；本次升到 `1.1.0` |
+
+## 2. 输入与前置条件
+
+构建机必须已具备：
+
+- Windows 10/11 x64，Python 3.12（`py -3.12` 可用）。
+- Inno Setup 7.1.1，按以下顺序查找 `ISCC.exe`：
+  1. 环境变量 `INNO_SETUP_HOME` 下的 `ISCC.exe`；
+  2. `%ProgramFiles%\Inno Setup 7\ISCC.exe`；
+  3. `PATH` 里的 `ISCC.exe`。
+  找不到就失败，并打印下载页与安装后重跑的命令。
+- 仓库内必须存在的输入（缺一项就失败并列出）：
+  - `yolo-annotator.spec`、`requirements.lock`、`requirements-build.txt`、`app.ico`；
+  - `yolo11n.pt`、`yolo11s.pt`、`yolo11m.pt`；
+  - `sample-data\`（3 张示例图 + README）；
+  - `docs\使用说明.md`、`LICENSE`；
+  - `installer\yolo-annotator.iss`（按 #21 的选项表）；
+  - `installer\THIRD-PARTY-NOTICES.txt` 与 `installer\licenses\`（内容归 #20，本规格只要求目录存在且非空）。
+
+网络：只有 `pip install` 需要包索引，可用 `-PipIndexUrl` 覆盖（默认官方，国内可传清华源）；权重与模型不联网。
+
+## 3. 目录约定
+
+```text
+build\
+├─ venv\                 干净构建环境
+├─ pyinstaller\          PyInstaller workpath
+├─ version_info.txt      由 __version__ 生成，PyInstaller 读它写 exe 属性
+├─ installer-stage\      {app} 的完整镜像（程序 + 权重 + sample-data + 文档 + licenses）
+├─ installer-out\        ISCC 输出，校验通过后才移入 dist
+└─ logs\                 build-<时间戳>.log
+dist\
+├─ yolo-annotator\       PyInstaller onedir 产物（-SkipAppBuild 时复用）
+└─ installer\
+   ├─ yolo-annotator-setup-<版本>.exe
+   ├─ SHA256SUMS.txt
+   └─ build-info.txt
+```
+
+## 4. 步骤清单
+
+### S0 预检
+
+1. `$ErrorActionPreference = 'Stop'`，并记录开始时间、仓库根、Git commit（`git rev-parse HEAD`）与是否 dirty；dirty 只警告，不阻断（发版前应手工确认）。
+2. 检查第 2 节的全部输入与 `ISCC.exe`；缺失项一次性列全后退出，不进入构建。
+3. 解析 `__version__`：`^__version__\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"`；解析失败即失败。
+4. 若目标 `dist\installer\yolo-annotator-setup-<版本>.exe` 已存在，先停下并提示；需要覆盖时显式传 `-Force`。
+
+### S1 环境
+
+1. `build\venv\Scripts\python.exe` 不存在就 `py -3.12 -m venv build\venv`。
+2. `python -m pip install -r requirements.lock -r requirements-build.txt --index-url <PipIndexUrl>`；失败即停。
+3. 断言：`python -c "import torch; assert torch.version.cuda is None"`；`pyinstaller --version` 必须是 `6.22.3`。
+4. 不升级 pip、不装额外包；环境不干净就删 `build\venv` 重建。
+
+### S2 应用构建
+
+1. 生成 `build\version_info.txt`：`FileVersion` / `ProductVersion` = `__version__`，`ProductName` = `YOLO 批量预标注工具`，`FileDescription` 与 `InternalName` 按 exe 命名。
+2. 运行 `python -m PyInstaller yolo-annotator.spec --noconfirm --clean --distpath dist --workpath build\pyinstaller`。
+   - `.spec` 必须已满足第 5 节契约；本步骤不临时改 spec。
+3. 静态断言 `dist\yolo-annotator\`：
+   - `yolo-annotator.exe` 存在，且资源版本等于 `__version__`；
+   - 文件数在 **3712–4102**（#25 的 3907 ±5%）；
+   - 总体积在 **666–736 MB**（#25 的 701.3 MB ±5%）；
+   - 禁止项一个都不能出现：`_internal\_polars_runtime_32\`、`_internal\matplotlib\`、`_internal\cv2\opencv_videoio_ffmpeg*.dll`、`_internal\PySide6\translations\`、`_internal\PySide6\Qt6Qml.dll`、`_internal\PySide6\Qt6Quick.dll`、`_internal\torch\include\`、`_internal\torch\bin\protoc.exe`；
+   - 必需项存在：`_internal\python312.dll`、`_internal\torch\lib\torch_cpu.dll`、`_internal\cv2\cv2.pyd`、`_internal\PySide6\plugins\platforms\qwindows.dll`、`_internal\ultralytics\cfg\`。
+
+### S3 组装 staging
+
+1. 清空并重建 `build\installer-stage\`。
+2. 把 `dist\yolo-annotator\*` 原样复制到 staging 根。
+3. 复制三个权重到 staging 根；缺失即停（提示 `download_weights.ps1`）。
+4. 复制 `sample-data\` 到 `staging\sample-data\`（保留文件夹，不再散落到根目录）；复制 `docs\使用说明.md`、`LICENSE` 到 staging 根。
+5. 复制 `installer\THIRD-PARTY-NOTICES.txt` 到 staging 根；复制 `installer\licenses\*` 到 `staging\licenses\`。目录为空即停。
+6. 生成 `staging\SOURCE-OFFER.txt`：源码 tag/commit、仓库地址、构建日期、权重来源；内容模板归 #20。
+7. 静态断言 staging：文件数/体积与 S2 同口径（加上权重、示例、文档、许可证的增量后另设区间），并检查 `sample-data\`、`licenses\`、`THIRD-PARTY-NOTICES.txt`、`SOURCE-OFFER.txt` 都在。
+
+### S4 编译安装器
+
+1. 运行 `ISCC.exe /DAppVersion=<版本> /DStageDir=<staging 绝对路径> /Obuild\installer-out installer\yolo-annotator.iss`。
+2. 断言退出码 0，且 `build\installer-out\yolo-annotator-setup-<版本>.exe` 存在、体积在 **197–241 MB**（#25 的 218.7 MB ±10%）。
+3. 不改 `.iss` 的压缩档位：首版按 #21 的 `Compression=lzma2/max` + `SolidCompression=no`；分卷与 `ultra64` 归 #22。
+
+### S5 落盘与校验
+
+1. 只有 S4 全部通过后，才把 setup 从 `build\installer-out\` 移到 `dist\installer\`；同名文件存在时要求 `-Force`。
+2. 计算 SHA-256，写 `dist\installer\SHA256SUMS.txt`，格式 `<小写 hex>  <文件名>`（两空格，UTF-8 无 BOM）。
+3. 写 `dist\installer\build-info.txt`：版本、Git commit、是否 dirty、构建时间、Python / PyInstaller / Inno Setup 版本、setup 文件名与 SHA-256、staging 文件数与体积。
+4. 再次读取 setup 的文件版本资源，确认等于 `__version__`；失败则删除本次生成的 setup 并退出非零。
+
+### S6 失败与清理
+
+- 任一步非零退出码：立即停止，打印失败步骤、退出码与日志尾部。
+- 失败时删除本次生成的 `build\installer-out\*`，不触碰 `dist\installer\` 里已有的历史产物。
+- staging 默认保留到成功结束再删；传 `-KeepStage` 时无论成败都保留，方便排查。
+- 不做任何交互式提问；CI/双击运行都能跑完。
+
+## 5. `.spec` 与 `.iss` 必须满足的契约
+
+`.spec`：
+
+- `EXE(version="build\\version_info.txt", ...)`，让 S2 生成的版本资源生效；
+- 已包含 #25 §8 的 `excludes` 与过滤（polars、matplotlib、PySide6 多余模块/插件、cv2 的 ffmpeg DLL、torch 的 protoc/include）；
+- 不要求把权重、示例图、文档打进 onedir；这些由 S3 组装。
+
+`.iss`：
+
+- 除 #21 已定的选项外，`[Files]` 的源改为 `{#StageDir}\*`，`DestDir: "{app}"`；
+- `InfoBeforeFile={#StageDir}\THIRD-PARTY-NOTICES.txt`；
+- `OutputBaseFilename=yolo-annotator-setup-{#AppVersion}`；
+- `[UninstallDelete]` 保持不写，卸载只删安装时铺下的文件。
+
+## 6. `verify.ps1`（独立冒烟）
+
+发版前必须跑，不在 `build.ps1` 里默认执行。验收断言：
+
+1. 用 `build\installer-stage\yolo-annotator.exe`（或 `-SkipInstall` 指定的安装后 exe）启动，3 张 `sample-data\` 图片全部预标注完成，0 失败。
+2. 断言至少 5 个框，保存后 `labels\01-街景.txt` 存在且行数为 5。
+3. 关闭程序，确认没有残留进程与 `%TEMP%\_MEI*` 目录（onedir 不应产生）。
+4. 自动化驱动方式在实现时固化进仓库（离屏 Qt 或 UI 自动化均可），本规格只约束上述断言。
+
+## 7. 成功标准
+
+- `build.ps1` 退出码 0；
+- `dist\installer\` 里出现 setup、`SHA256SUMS.txt`、`build-info.txt`，且哈希自校验一致；
+- setup 版本资源 = `1.1.0`，安装后为当前用户安装、无 UAC；
+- `verify.ps1` 的 4 条断言全过；
+- 全过程无手工删文件、无交互输入。
+
+## 8. 不在本规格内
+
+- 许可证清单的具体文件与文案（#20）；
+- 压缩档位、分卷与发布渠道（#22）；
+- 干净机安装/卸载/SmartScreen/SAC 验收（#26）；
+- 使用说明与 README 改版（#19）；
+- 代码签名、自动更新、CI 发布（地图 Out of scope）。
