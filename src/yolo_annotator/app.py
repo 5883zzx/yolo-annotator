@@ -23,7 +23,14 @@ def _install_excepthook(app: QApplication) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    app = QApplication(argv if argv is not None else sys.argv)
+    args = list(sys.argv if argv is None else argv)
+    # 离屏冒烟入口：verify.ps1 用真实 exe 跑，不改变正常启动路径。
+    if "--smoke" in args:
+        from .smoke import main as smoke_main
+
+        return smoke_main(args[args.index("--smoke"):])
+
+    app = QApplication(args)
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_NAME)
     _install_excepthook(app)

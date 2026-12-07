@@ -144,6 +144,15 @@ dist\
 3. 关闭程序，确认没有残留进程与 `%TEMP%\_MEI*` 目录（onedir 不应产生）。
 4. 自动化驱动方式在实现时固化进仓库（离屏 Qt 或 UI 自动化均可），本规格只约束上述断言。
 
+实现入口（#33）：`verify.ps1` 让 exe 以离屏 Qt 的 `--smoke` 入口自跑
+（`src\yolo_annotator\smoke.py`：打开图片目录 → 真实批次预标注 → 逐张保存 → 关闭），
+结果写 `smoke-result.json`；脚本再拿 `drafts.json` 与 `labels\*.txt` 交叉核对，
+不依赖驱动自己的汇总。默认驱动 `build\installer-stage\yolo-annotator.exe`（构建时传
+`-KeepStage` 保留该目录；成功构建默认会删 staging）；
+`-SkipInstall` 改用安装后的 exe（默认 `%LOCALAPPDATA%\Programs\yolo-annotator\yolo-annotator.exe`，
+可用 `-InstalledExe` 覆盖），`-Exe` 可直接指定任意 exe。成功退出 0；失败退出 1，
+并保留 `build\verify-<时间戳>\` 现场（`-KeepTemp` 成功时也保留）。
+
 ## 7. 成功标准
 
 - `build.ps1` 退出码 0；

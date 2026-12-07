@@ -179,6 +179,16 @@ python -m pytest
 不弹真窗口。覆盖坐标换算、视图缩放/平移/命中、草稿读写与坏草稿自救、重开目录的状态一致性、
 重跑守卫与强制重跑、路径回落、批处理策略。
 
+发版前另跑真实 exe 的端到端冒烟（默认用 `build\installer-stage`，即构建时加 `-KeepStage` 保留的 staging；`-SkipInstall` 改用安装后的 exe）：
+
+```powershell
+.\verify.ps1
+.\verify.ps1 -SkipInstall
+```
+
+它用离屏 Qt 的 `--smoke` 入口跑 3 张示例图，断言 0 失败、至少 5 个框、保存后的
+txt 行数等于该图实际预标注框数，并检查退出后没有残留进程与 `%TEMP%\_MEI*`。
+
 ## 许可证
 
 本仓库自有代码是 [MIT](LICENSE)：保留版权声明和许可声明即可使用、修改、分发。

@@ -127,6 +127,7 @@ a = Analysis(
         "yolo_annotator.ui.main_window",
         "yolo_annotator.ui.image_view",
         "yolo_annotator.ui.worker",
+        "yolo_annotator.smoke",
         "torchvision._C",
         "torchvision._C_stable",
         "ultralytics",
