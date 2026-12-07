@@ -46,8 +46,8 @@ def _make_out(tmp_path: Path) -> Path:
     out = tmp_path / "out"
     licenses = out / "licenses"
     licenses.mkdir(parents=True)
-    for name in bl.FIXED_TEXTS:
-        (licenses / name).write_text("x", encoding="utf-8")
+    for name, marker in bl.FIXED_TEXT_MARKERS.items():
+        (licenses / name).write_text(marker, encoding="utf-8")
     return out
 
 
@@ -280,8 +280,32 @@ def test_missing_qt_tree_fails(tmp_path: Path):
     _write_dist_info(tree, "numpy", "2.5.5", license_expression="BSD")
     (tree / "_internal").mkdir(exist_ok=True)
     (tree / "_internal" / "python312.dll").write_text("x", encoding="utf-8")
-    with pytest.raises(bl.LicenseError, match="Qt 模块越界"):
+    with pytest.raises(bl.LicenseError, match="缺少 Qt/PySide6"):
         _generate(tree, tmp_path / "out")
+
+
+def test_ffmpeg_family_dll_fails(tmp_path: Path):
+    tree = _complete_tree(tmp_path)
+    (tree / "_internal" / "PySide6" / "avformat-63.dll").write_text("x", encoding="utf-8")
+    with pytest.raises(bl.LicenseError, match="FFmpeg/avcodec"):
+        _generate(tree, tmp_path / "out")
+
+
+def test_truncated_full_text_fails(tmp_path: Path):
+    tree = _complete_tree(tmp_path)
+    out = _make_out(tmp_path)
+    (out / "licenses" / "AGPL-3.0.txt").write_text("truncated", encoding="utf-8")
+    row = "  numpy 2.5.5 - BSD-3-Clause - https://pypi.org/project/numpy/"
+    with pytest.raises(bl.LicenseError, match="许可证全文不完整"):
+        bl.self_check(
+            tree=tree,
+            out_dir=out,
+            notices_text=_base_notices(row),
+            source_text=_source(),
+            distributions=bl.scan_distributions(tree),
+            version="1.1.0",
+            tag="v1.1.0",
+        )
 
 
 def test_extra_license_file_fails(tmp_path: Path):

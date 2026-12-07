@@ -8,11 +8,11 @@
 - `templates/THIRD-PARTY-NOTICES.template.txt`：声明母本；`{{VERSION}}`、`{{COMPONENT_ROWS}}`、
   `{{ULTRALYTICS_VERSION}}`、`{{PYSIDE6_VERSION}}`、`{{OPENCV_VERSION}}`、`{{PYINSTALLER_VERSION}}`、
   `{{PYTHON_VERSION}}`、`{{REPO_URL}}` 由生成器替换。
-- `texts/`：AGPL-3.0 / LGPL-3.0 / GPL-3.0 / Apache-2.0 / PSF-Python-3.12 / 本项目 MIT 全文。
+- `texts/`：AGPL-3.0 / LGPL-3.0 / GPL-3.0 / Apache-2.0 / PSF-Python-3.12 全文；本项目 MIT 全文直接取仓库根 `LICENSE`，不另存副本。
 - `upstream/`：ultralytics 与 OpenCV 随包原样许可文件。
 
 生成器会做自检：每个随包 `*.dist-info` 在组件表里有且仅有一行；固定全文齐全；
 PySide6 只允许 Core/Gui/Widgets 与白名单插件；出现 FFmpeg DLL 即失败；
 版本必须等于 `__version__`，源码 tag 必须是 `v<版本>`。任一不满足退出码非零。
 
-注意：`texts/MIT-yolo-annotator.txt` 与仓库根 `LICENSE` 同内容；更新根 LICENSE 时同步这里。
+注意：本项目 MIT 全文以仓库根 `LICENSE` 为唯一来源，生成时直接复制为 `licenses\MIT-yolo-annotator.txt`。

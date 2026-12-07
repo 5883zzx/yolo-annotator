@@ -6,11 +6,11 @@ License v3.0 (AGPL-3.0) 提供，不按 MIT 提供。本仓库自有代码仍为
 以英文许可证原文为准。
 
 一、核心组件
-  ultralytics {{ULTRALYTICS_VERSION}}（含 yolo11n.pt / yolo11s.pt / yolo11m.pt 权重） - AGPL-3.0
-  Qt / PySide6 {{PYSIDE6_VERSION}} - LGPL-3.0（动态 DLL 分发，允许替换）
+  ultralytics {{ULTRALYTICS_VERSION}}（含 yolo11n.pt / yolo11s.pt / yolo11m.pt 权重；权重由 8.2.100 产出） - AGPL-3.0
+  Qt / PySide6 {{PYSIDE6_VERSION}}（含 shiboken6）- LGPL-3.0（动态 DLL 分发，允许替换）
   OpenCV (opencv-python {{OPENCV_VERSION}}) - Apache-2.0
   Python 运行时 {{PYTHON_VERSION}} - PSF License
-  PyInstaller {{PYINSTALLER_VERSION}} - GPL-2.0-or-later with bootloader exception
+  PyInstaller {{PYINSTALLER_VERSION}} - GPL-2.0-or-later with bootloader exception（随附 GPL-3.0 全文）
   Microsoft Visual C++ Runtime - Microsoft Visual Studio license terms
 
 二、随包 Python 发行版（按最终打包树自动生成）
@@ -26,7 +26,9 @@ License v3.0 (AGPL-3.0) 提供，不按 MIT 提供。本仓库自有代码仍为
   licenses\ultralytics-LICENSE.txt
   licenses\opencv-python-LICENSE.txt
   licenses\opencv-python-LICENSE-3RD-PARTY.txt
-  本目录不含 FFmpeg 全文：裁剪后的包内没有 FFmpeg DLL。若将来随包出现 FFmpeg，
+  本目录不含 FFmpeg 全文：裁剪后的包内没有 FFmpeg DLL。opencv-python 的上游
+  LICENSE-3RD-PARTY 提到其可选 FFmpeg 后端；本包已裁掉 opencv_videoio_ffmpeg 与 Qt
+  的 avcodec/avformat 等 DLL，实际不含 FFmpeg 二进制。若将来随包出现 FFmpeg，
   必须补充 LGPL-2.1 全文与 FFmpeg 声明。
 
 四、示例图片

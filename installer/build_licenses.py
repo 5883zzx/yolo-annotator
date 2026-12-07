@@ -26,16 +26,31 @@ from pathlib import Path
 REPO_URL = "https://github.com/5883zzx/yolo-annotator"
 
 # 输出文件名 -> 仓库内固定文本/上游原文的相对路径（相对 installer/licenses/）。
+# 本项目 MIT 全文不走 assets 副本，直接取仓库根 LICENSE（见 generate）。
 FIXED_TEXTS = {
     "AGPL-3.0.txt": "texts/AGPL-3.0.txt",
     "LGPL-3.0.txt": "texts/LGPL-3.0.txt",
     "GPL-3.0.txt": "texts/GPL-3.0.txt",
     "Apache-2.0.txt": "texts/Apache-2.0.txt",
     "PSF-PYTHON-3.12.txt": "texts/PSF-PYTHON-3.12.txt",
-    "MIT-yolo-annotator.txt": "texts/MIT-yolo-annotator.txt",
     "ultralytics-LICENSE.txt": "upstream/ultralytics-LICENSE.txt",
     "opencv-python-LICENSE.txt": "upstream/opencv-python-LICENSE.txt",
     "opencv-python-LICENSE-3RD-PARTY.txt": "upstream/opencv-python-LICENSE-3RD-PARTY.txt",
+}
+REPO_LICENSE_TEXT_NAME = "MIT-yolo-annotator.txt"
+REQUIRED_LICENSE_FILES = (*FIXED_TEXTS, REPO_LICENSE_TEXT_NAME)
+
+# 全文完整性：每个文件必须能读到对应的许可标志，避免空文件/截断文件蒙混过关。
+FIXED_TEXT_MARKERS = {
+    "AGPL-3.0.txt": "GNU AFFERO GENERAL PUBLIC LICENSE",
+    "LGPL-3.0.txt": "GNU LESSER GENERAL PUBLIC LICENSE",
+    "GPL-3.0.txt": "GNU GENERAL PUBLIC LICENSE",
+    "Apache-2.0.txt": "Apache License",
+    "PSF-PYTHON-3.12.txt": "Python Software Foundation License",
+    REPO_LICENSE_TEXT_NAME: "MIT License",
+    "ultralytics-LICENSE.txt": "GNU AFFERO GENERAL PUBLIC LICENSE",
+    "opencv-python-LICENSE.txt": "MIT License",
+    "opencv-python-LICENSE-3RD-PARTY.txt": "OpenCV",
 }
 
 REQUIRED_NOTICE_SEGMENTS = (
@@ -50,6 +65,16 @@ REQUIRED_NOTICE_SEGMENTS = (
 # Qt 采用白名单：只允许 Core/Gui/Widgets、随包运行库与白名单插件。
 # 未列出的模块或插件一律视为越界（Charts/WebEngine/Qml 等由此自动命中）。
 QT_ROOT_DIR_NAME = "PySide6"
+SHIBOKEN_ROOT_DIR_NAME = "shiboken6"
+ALLOWED_SHIBOKEN_FILES = frozenset(
+    {
+        "shiboken.pyd",
+        "shiboken6.abi3.dll",
+        "msvcp140.dll",
+        "vcruntime140.dll",
+        "vcruntime140_1.dll",
+    }
+)
 ALLOWED_QT_FILES = frozenset(
     {
         "pyside6.abi3.dll",
@@ -85,6 +110,18 @@ ALLOWED_QT_PLUGIN_PATHS = frozenset(
 
 # 任何位置出现这些文件名，都说明 Qt 模块或插件越界。
 QT_FILE_NAME_PATTERN = re.compile(r"^(qt6.*\.(?:dll|pyd)|qt[a-z0-9]*\.pyd|pyside6.*\.dll)$")
+
+# FFmpeg 家族：v1 裁剪后一个都不允许出现。
+FFMPEG_DLL_PREFIXES = (
+    "avcodec-",
+    "avdevice-",
+    "avfilter-",
+    "avformat-",
+    "avutil-",
+    "postproc-",
+    "swresample-",
+    "swscale-",
+)
 
 
 
@@ -191,7 +228,7 @@ def _python_version(tree: Path) -> str:
     raise LicenseError("最终树里没有 python3xx.dll，无法确认 Python 版本")
 
 
-def _fixed_versions(tree: Path, repo_root: Path, distributions: list[Distribution]) -> dict[str, str]:
+def _declared_versions(tree: Path, repo_root: Path, distributions: list[Distribution]) -> dict[str, str]:
     by_name = {dist.name.lower(): dist.version for dist in distributions}
     ultralytics = by_name.get("ultralytics")
     if not ultralytics:
@@ -229,6 +266,9 @@ def _git_commit(repo_root: Path) -> str:
         return "unknown"
 
 
+WEIGHTS_BASE_URL = "https://github.com/ultralytics/assets/releases/download/v8.4.0"
+
+
 def render_source_txt(
     *,
     version: str,
@@ -236,10 +276,11 @@ def render_source_txt(
     commit: str,
     build_date: str,
     repo_url: str,
+    ultralytics_version: str,
 ) -> str:
     return (
-        "源码获取方式（AGPL §6(d)）\n"
-        "==========================\n\n"
+        "源码获取方式（AGPL §6(d)），不是三年书面要约\n"
+        "============================================\n\n"
         "本文件说明本安装包对应源码的获取方式。它不是三年有效的书面要约。\n\n"
         f"版本：{version}\n"
         f"源码 tag：{tag}\n"
@@ -251,7 +292,11 @@ def render_source_txt(
         "requirements.lock、requirements.txt、build.ps1、download_weights.ps1、installer/\n"
         "（含 Inno Setup 脚本与许可证模板）。ultralytics 使用未修改的上游版本，具体版本见\n"
         "licenses/THIRD-PARTY-NOTICES.txt。\n\n"
-        "权重来源：Ultralytics 官方 yolo11n.pt / yolo11s.pt / yolo11m.pt，按 AGPL-3.0 随包分发。\n\n"
+        f"权重来源：Ultralytics 官方 Release {WEIGHTS_BASE_URL}/ 下的\n"
+        "yolo11n.pt / yolo11s.pt / yolo11m.pt；由 download_weights.ps1 下载并校验，\n"
+        f"随包按 AGPL-3.0 分发。随附代码为 ultralytics {ultralytics_version}；\n"
+        "权重由 ultralytics 8.2.100 产出（权重 checkpoint 内的 version 字段），\n"
+        "权重的下载日期不晚于上面的构建日期。\n\n"
         "如果上面的链接失效，请在仓库 Issues 索取：\n"
         f"{repo_url}/issues\n"
     )
@@ -265,24 +310,29 @@ def _scan_qt(tree: Path) -> list[str]:
     """
     qt_roots = sorted(path for path in tree.rglob(QT_ROOT_DIR_NAME) if path.is_dir())
     if not qt_roots:
-        return ["_internal/PySide6（缺少 Qt/PySide6 目录）"]
+        raise LicenseError("最终树缺少 Qt/PySide6 目录，无法核对 Qt 白名单")
+    shiboken_roots = sorted(path for path in tree.rglob(SHIBOKEN_ROOT_DIR_NAME) if path.is_dir())
     violations: list[str] = []
-    for qt_root in qt_roots:
-        for path in qt_root.rglob("*"):
+    for root, allowed in [
+        *((root, ALLOWED_QT_FILES | ALLOWED_QT_PLUGIN_PATHS) for root in qt_roots),
+        *((root, ALLOWED_SHIBOKEN_FILES) for root in shiboken_roots),
+    ]:
+        for path in root.rglob("*"):
             if not path.is_file():
                 continue
-            inside = path.relative_to(qt_root).as_posix().lower()
-            if inside in ALLOWED_QT_FILES or inside in ALLOWED_QT_PLUGIN_PATHS:
+            inside = path.relative_to(root).as_posix().lower()
+            if inside in allowed:
                 continue
             violations.append(path.relative_to(tree).as_posix())
     # 树里任何位置的 Qt DLL/PYD 也必须落在 PySide6 白名单内。
+    known_roots = qt_roots + shiboken_roots
     for path in tree.rglob("*"):
         if not path.is_file():
             continue
         name = path.name.lower()
         if not QT_FILE_NAME_PATTERN.match(name):
             continue
-        if any(root == path.parent or root in path.parents for root in qt_roots):
+        if any(root == path.parent or root in path.parents for root in known_roots):
             continue
         violations.append(path.relative_to(tree).as_posix())
     return sorted(violations)
@@ -294,7 +344,9 @@ def _scan_ffmpeg(tree: Path) -> list[str]:
         if not path.is_file():
             continue
         name = path.name.lower()
-        if name.endswith(".dll") and ("ffmpeg" in name or name.startswith("avcodec-")):
+        if name.endswith(".dll") and (
+            "ffmpeg" in name or name.startswith(FFMPEG_DLL_PREFIXES)
+        ):
             hits.append(path.relative_to(tree).as_posix())
     return sorted(hits)
 
@@ -311,10 +363,14 @@ def self_check(
 ) -> None:
     """对已生成的 licenses/ 与 SOURCE.txt 做硬断言；失败抛 LicenseError。"""
     licenses_dir = out_dir / "licenses"
-    for name in FIXED_TEXTS:
-        if not (licenses_dir / name).is_file() or (licenses_dir / name).stat().st_size == 0:
+    for name in REQUIRED_LICENSE_FILES:
+        path = licenses_dir / name
+        if not path.is_file() or path.stat().st_size == 0:
             raise LicenseError(f"缺少许可证全文：licenses/{name}")
-    expected_files = set(FIXED_TEXTS) | {"THIRD-PARTY-NOTICES.txt"}
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        if FIXED_TEXT_MARKERS[name] not in text:
+            raise LicenseError(f"许可证全文不完整或不是预期文本：licenses/{name}")
+    expected_files = set(REQUIRED_LICENSE_FILES) | {"THIRD-PARTY-NOTICES.txt"}
     extra_files = sorted(
         entry.name
         for entry in licenses_dir.iterdir()
@@ -401,7 +457,7 @@ def generate(
     if not template_path.is_file():
         raise LicenseError(f"缺声明模板：{template_path}")
     template = template_path.read_text(encoding="utf-8")
-    versions = _fixed_versions(tree, repo_root, distributions)
+    versions = _declared_versions(tree, repo_root, distributions)
     notices_text = template
     for key, value in versions.items():
         notices_text = notices_text.replace("{{" + key + "}}", value)
@@ -417,6 +473,7 @@ def generate(
         commit=commit,
         build_date=build_date,
         repo_url=repo_url,
+        ultralytics_version=versions["ULTRALYTICS_VERSION"],
     )
 
     licenses_dir = out_dir / "licenses"
@@ -430,7 +487,7 @@ def generate(
     repo_license = repo_root / "LICENSE"
     if not repo_license.is_file():
         raise LicenseError(f"缺仓库根 LICENSE：{repo_license}")
-    shutil.copyfile(repo_license, licenses_dir / "MIT-yolo-annotator.txt")
+    shutil.copyfile(repo_license, licenses_dir / REPO_LICENSE_TEXT_NAME)
 
     (licenses_dir / "THIRD-PARTY-NOTICES.txt").write_text(notices_text, encoding="utf-8-sig")
     (out_dir / "SOURCE.txt").write_text(source_text, encoding="utf-8-sig")
