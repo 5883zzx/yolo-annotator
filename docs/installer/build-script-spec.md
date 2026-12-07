@@ -81,8 +81,8 @@ dist\
    - `.spec` 必须已满足第 5 节契约；本步骤不临时改 spec。
 3. 静态断言 `dist\yolo-annotator\`：
    - `yolo-annotator.exe` 存在，且资源版本等于 `__version__`；
-   - 文件数在 **3712–4102**（#25 的 3907 ±5%）；
-   - 总体积在 **666–736 MB**（#25 的 701.3 MB ±5%）；
+   - 文件数在 **3100–3500**（S2 app-only 实测基线 3290；#25 的 3907 是含权重/示例的全包口径，不能用于 S2）；
+   - 总体积在 **595–665 MB**（S2 app-only 实测基线 629.3 MB；含权重的 701.3 MB 留给 S3 staging 断言）；
    - 禁止项一个都不能出现：`_internal\_polars_runtime_32\`、`_internal\matplotlib\`、`_internal\cv2\opencv_videoio_ffmpeg*.dll`、`_internal\PySide6\translations\`、`_internal\PySide6\Qt6Qml.dll`、`_internal\PySide6\Qt6Quick.dll`、`_internal\torch\include\`、`_internal\torch\bin\protoc.exe`；另断言整棵树没有 `*ffmpeg*.dll` 或 `avcodec-*` DLL（#20 定：裁剪后不带 FFmpeg；出现即失败，不提供放行开关）；
    - 必需项存在：`_internal\python312.dll`、`_internal\torch\lib\torch_cpu.dll`、`_internal\cv2\cv2.pyd`、`_internal\PySide6\plugins\platforms\qwindows.dll`、`_internal\ultralytics\cfg\`。
 

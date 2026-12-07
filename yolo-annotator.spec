@@ -1,12 +1,15 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller 构建配置：打成一个免安装的 onedir 目录。
+"""PyInstaller 构建配置：打成一个 onedir 目录。
 
 构建（Windows）：
-    pip install pyinstaller
-    pyinstaller yolo-annotator.spec --noconfirm --clean
+    .\build.ps1
 
-产物在 dist/yolo-annotator/：把 yolo11*.pt 放到 yolo-annotator.exe 旁边，
-双击就能用。权重不入库，用 download_weights.ps1 补齐。
+build.ps1 会先按 src/yolo_annotator/__init__.py 的 __version__ 生成
+build/version_info.txt，再调用 PyInstaller；直接手动运行本 spec 前必须先有
+这个文件。
+
+产物在 dist/yolo-annotator/：权重、示例、文档与许可由 build.ps1 的 staging
+步骤加入，本 spec 只负责程序本体。
 
 踩过的坑（改本文件前先看）：
 - collect_all 的 hiddenimports 是混合清单：字符串是模块名、二元组是 (源, 目标目录)，
@@ -42,6 +45,77 @@ for _name in os.listdir(_tv_pkg):
     if _name.endswith((".pyd", ".dll")):
         _binaries.append((os.path.join(_tv_pkg, _name), "torchvision"))
 
+
+def _normalize(name):
+    """把 PyInstaller TOC 的目标路径规整成小写、正斜杠、去掉 _internal 前缀。"""
+    normalized = name.replace("\\", "/").lower()
+    if normalized.startswith("_internal/"):
+        normalized = normalized[len("_internal/"):]
+    return normalized
+
+
+# 这些目录/文件名来自《盘点并裁剪安装内容》#25 §4 与构建规格 #23。
+_EXCLUDED_PREFIXES = (
+    "_polars_runtime_32/",
+    "polars/",
+    "matplotlib/",
+    "pyside6/translations/",
+    "pyside6/qml/",
+    "pyside6/plugins/tls/",
+    "pyside6/plugins/generic/",
+    "pyside6/plugins/networkinformation/",
+    "pyside6/plugins/iconengines/",
+    "pyside6/plugins/platforminputcontexts/",
+    "pyside6/plugins/platforms/qdirect2d",
+    "pyside6/plugins/platforms/qminimal",
+    "pyside6/plugins/imageformats/qpdf",
+    "pyside6/plugins/imageformats/qsvg",
+    "torch/include/",
+)
+
+_EXCLUDED_NAMES = (
+    "torch/bin/protoc.exe",
+)
+
+# PySide6 的 Qt6*.dll / Qt*.pyd；只删盘点确认不用的模块。
+_EXCLUDED_QT_MODULES = (
+    "qml",
+    "quick",
+    "pdf",
+    "opengl",
+    "network",
+    "svg",
+    "virtualkeyboard",
+)
+
+
+def _is_excluded(name):
+    normalized = _normalize(name)
+
+    # 盘点确认不用的 FFmpeg 视频后端；安装包只读图片。
+    if normalized.endswith(".dll"):
+        basename = os.path.basename(normalized)
+        if "ffmpeg" in normalized or basename.startswith("avcodec-"):
+            return True
+
+    if normalized in _EXCLUDED_NAMES:
+        return True
+    if any(normalized.startswith(prefix) for prefix in _EXCLUDED_PREFIXES):
+        return True
+
+    if normalized.startswith("pyside6/"):
+        rest = normalized[len("pyside6/"):]
+        if rest.startswith("qt6"):
+            for module in _EXCLUDED_QT_MODULES:
+                if rest.startswith("qt6" + module):
+                    return True
+        for module in _EXCLUDED_QT_MODULES:
+            if rest == "qt" + module + ".pyd":
+                return True
+
+    return False
+
+
 a = Analysis(
     ["app.py"],
     pathex=["src"],
@@ -61,9 +135,29 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["tkinter", "PySide6.QtWebEngineCore"],
+    excludes=[
+        "tkinter",
+        "polars",
+        "matplotlib",
+        "pygments",
+        "networkx",
+        "_pytest",
+        "PySide6.QtWebEngineCore",
+        "PySide6.QtWebEngineWidgets",
+        "PySide6.QtQml",
+        "PySide6.QtQuick",
+        "PySide6.QtPdf",
+        "PySide6.QtNetwork",
+        "PySide6.QtSvg",
+        "PySide6.QtOpenGL",
+        "PySide6.QtVirtualKeyboard",
+    ],
     noarchive=False,
 )
+
+# 依赖分析收进来的文件里仍可能包含排除模块的 DLL/数据，按 TOC 目标路径过滤。
+a.binaries = [item for item in a.binaries if not _is_excluded(item[0])]
+a.datas = [item for item in a.datas if not _is_excluded(item[0])]
 
 pyz = PYZ(a.pure)
 
@@ -83,6 +177,7 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon="app.ico",
+    version=os.path.join("build", "version_info.txt"),
 )
 
 coll = COLLECT(
