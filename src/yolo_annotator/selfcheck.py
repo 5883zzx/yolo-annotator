@@ -81,7 +81,14 @@ class RealProbe:
         problem = weights_problem(path)
         if problem:
             raise FileNotFoundError(problem)
-        return Path(path)
+        candidate = Path(path)
+        # 预置权重名解析失败时 resolve_weights 会把裸名字原样还回来；这里必须自己
+        # 断言文件真的在，否则「查找权重」会假通过，直到加载模型（或联网下载）才暴露。
+        if not candidate.is_file():
+            raise FileNotFoundError(
+                f"权重文件不存在：{path}（程序目录里也没有 {Path(self.model).name}）"
+            )
+        return candidate
 
     def load(self, weights: str | Path) -> object:
         from .detector import Detector
@@ -202,10 +209,17 @@ def run_self_check(
         return fail("加载模型", exc)
     steps.append(SelfCheckStep("加载模型", True, Path(str(weights)).name))
 
-    image = _sample_image(images_dir)
+    try:
+        image = _sample_image(images_dir)
+    except Exception as exc:
+        return fail("示例推理", exc)
     if image is None:
-        steps.append(SelfCheckStep("示例推理", True, "未找到示例图，跳过推理"))
-        return finish(True, "完成", "运行环境自检通过", None)
+        # 「装完就能跑」必须包含一次真实推理；找不到示例图说明安装树不完整，
+        # 不能报通过，否则完成页会骗人。
+        return fail(
+            "示例推理",
+            FileNotFoundError("在 sample-data 里没有找到可用的示例图，无法完成推理自检"),
+        )
 
     try:
         count = probe.detect(detector, image)

@@ -5,12 +5,13 @@ from __future__ import annotations
 import sys
 import traceback
 
-from PySide6.QtWidgets import QApplication, QMessageBox
-
 from .config import APP_NAME
 
 
-def _install_excepthook(app: QApplication) -> None:
+def _install_excepthook(app) -> None:
+    # 只有 GUI 路径才需要 QMessageBox；--self-check 不导入 Qt，Qt DLL 被拦截时也能留下诊断。
+    from PySide6.QtWidgets import QMessageBox
+
     def hook(exc_type, exc_value, exc_tb):
         if issubclass(exc_type, KeyboardInterrupt):
             sys.__excepthook__(exc_type, exc_value, exc_tb)
@@ -44,6 +45,9 @@ def main(argv: list[str] | None = None) -> int:
         from .diagnostics import export_main
 
         return export_main(args[args.index("--export-diagnostics"):])
+
+    # 放到最后才导入 Qt：安装器自检与诊断导出不依赖 GUI，Qt DLL 坏了也能报出真实原因。
+    from PySide6.QtWidgets import QApplication
 
     app = QApplication(args)
     app.setApplicationName(APP_NAME)

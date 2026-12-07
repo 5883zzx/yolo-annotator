@@ -1,4 +1,4 @@
-﻿; yolo-annotator installer (ticket #32, spec #28 §2)
+; yolo-annotator installer (ticket #32, spec #28 §2)
 ; Compile with:
 ;   ISCC.exe /DAppVersion=1.1.0 /DStageDir=<absolute staging dir> /Obuild\installer-out installer\yolo-annotator.iss
 
@@ -176,15 +176,22 @@ begin
   if CurPageID = wpFinished then
   begin
     if SelfCheckOk then
+    begin
+      // 完成页的「自检已通过」是装好的断言；绿色让业主一眼分得清成功与失败。
+      WizardForm.FinishedLabel.Font.Color := clGreen;
       WizardForm.FinishedLabel.Caption :=
         '安装完成，运行环境自检已通过。卸载请在「设置 → 应用」里找到「' + ExpandConstant('{#AppName}') + '」。' + #13#10 +
-        '卸载不会删除你的标注数据。'
+        '卸载不会删除你的标注数据。';
+    end
     else
     begin
       Message := ReadSelfCheckMessage;
       if Message = '' then
         Message := '运行环境自检没有通过，具体原因已写入日志。';
+      // 标题与原因都要红：原因在 FinishedLabel，只染标题会让「红字写原因」落空。
+      WizardForm.FinishedHeadingLabel.Caption := '安装完成，但运行环境自检没有通过';
       WizardForm.FinishedHeadingLabel.Font.Color := clRed;
+      WizardForm.FinishedLabel.Font.Color := clRed;
       WizardForm.FinishedLabel.Caption :=
         '安装文件已写入，但运行环境自检没有通过：' + #13#10 + Message + #13#10#13#10 +
         '请勾选下面的「导出诊断信息」，把生成的 zip 发给分发者；也可以重新运行安装包修复。';

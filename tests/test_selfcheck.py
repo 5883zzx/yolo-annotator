@@ -88,15 +88,29 @@ def test_success_runs_every_stage_and_writes_ok(monkeypatch, tmp_path):
     assert payload["ok"] is True
 
 
-def test_missing_sample_image_skips_inference_instead_of_failing(monkeypatch, tmp_path):
+def test_missing_sample_image_fails_instead_of_claiming_success(monkeypatch, tmp_path):
+    """没有示例图就没有跑过推理，不能报「自检通过」。"""
     _isolate(monkeypatch, tmp_path)
     monkeypatch.delattr(sys, "frozen", raising=False)
 
     result = selfcheck.run_self_check(images_dir=tmp_path / "empty", probe=FakeProbe())
 
-    assert result.ok is True
-    assert result.steps[-1].name == "示例推理"
-    assert "跳过" in result.steps[-1].detail
+    assert result.ok is False
+    assert result.stage == "示例推理"
+    assert "示例图" in result.message
+
+
+def test_bare_weight_name_that_cannot_be_resolved_fails_the_weights_step(monkeypatch):
+    """resolve_weights 把裸名字原样返回时，不能把它当成「权重在位」。"""
+    import pytest
+
+    monkeypatch.setattr(
+        "yolo_annotator.detector.resolve_weights", lambda name: name
+    )
+    monkeypatch.setattr("yolo_annotator.detector.weights_problem", lambda _path: None)
+
+    with pytest.raises(FileNotFoundError, match="权重文件不存在"):
+        selfcheck.RealProbe("no-such-model.pt").weights()
 
 
 def test_source_weights_failure_points_at_the_download_script(monkeypatch, tmp_path):
