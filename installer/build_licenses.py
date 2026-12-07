@@ -426,6 +426,11 @@ def generate(
         if not source.is_file():
             raise LicenseError(f"缺许可证素材：{source}")
         shutil.copyfile(source, licenses_dir / output_name)
+    # 本项目 MIT 全文以仓库根 LICENSE 为唯一来源，避免 assets 副本与根文件漂移。
+    repo_license = repo_root / "LICENSE"
+    if not repo_license.is_file():
+        raise LicenseError(f"缺仓库根 LICENSE：{repo_license}")
+    shutil.copyfile(repo_license, licenses_dir / "MIT-yolo-annotator.txt")
 
     (licenses_dir / "THIRD-PARTY-NOTICES.txt").write_text(notices_text, encoding="utf-8-sig")
     (out_dir / "SOURCE.txt").write_text(source_text, encoding="utf-8-sig")

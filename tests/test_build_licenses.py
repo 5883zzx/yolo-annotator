@@ -257,6 +257,7 @@ def test_generate_end_to_end(tmp_path: Path):
     assert "源码 tag：v1.1.0" in source
     assert "不是三年" in source
     assert (out / "licenses" / "AGPL-3.0.txt").stat().st_size > 0
+    assert (out / "licenses" / "MIT-yolo-annotator.txt").read_bytes() == (ROOT / "LICENSE").read_bytes()
 
 
 def test_unknown_qt_module_fails(tmp_path: Path):
