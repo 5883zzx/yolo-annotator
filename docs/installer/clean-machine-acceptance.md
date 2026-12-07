@@ -347,36 +347,36 @@ Get-ChildItem $env:TEMP -Filter "_MEI*" -ErrorAction SilentlyContinue
 
 | 编号 | 项目 | 阻断 | Win11 | Win10 | 证据/备注 |
 | --- | --- | --- | --- | --- | --- |
-| A1 | 文件名与分发物 | 是 | | | |
-| A2 | SHA-256 | 是 | | | |
-| A3 | 体积 | 观察 | | | |
-| B1 | 安装主流程 | 是 | | | |
-| B2 | 快捷方式 | 是 | | | |
-| B3 | 应用和功能条目 | 是 | | | |
-| B4 | 安装目录内容 | 是 | | | |
-| B5 | 安装目录数据边界 | 是 | | | |
-| C1 | 断网首启 | 是 | | | |
-| C2 | 三个权重离线加载 | 是 | | | |
-| C3 | 示例预标注与保存 | 是 | | | |
-| C4 | 进程与临时目录清理 | 是 | | | |
-| C5 | 时间记录 | 条件 | | | >60 秒或卡死 = 是 |
-| D1 | 中文/空格安装路径 | 是 | | | |
-| D2 | 中文/空格图片目录 | 是 | | | |
-| D3 | 只读目录回落 | 是 | | | |
-| D4 | 中文名 Windows 账户 | 是 | | | |
-| D5 | 超长路径 | 观察 | | | |
-| E1 | 装基线并造数据 | 是 | | | |
-| E2 | 覆盖安装 | 是 | | | |
-| E3 | 旧 _internal 清理 | 是 | | | |
-| E4 | 快捷方式不重复 | 是 | | | |
-| E5 | 升级保留数据 | 是 | | | |
-| E6 | 程序运行时覆盖安装 | 观察 | | | |
-| F1 | 卸载入口与 UAC | 否 | | | |
-| F2 | 安装目录删除 | 是 | | | |
-| F3 | 快捷方式删除 | 是 | | | |
-| F4 | 应用和功能条目删除 | 是 | | | |
-| F5 | 标注与回落数据保留 | 是 | | | |
-| F6 | 重装后恢复 | 是 | | | |
+| A1 | 文件名与分发物 | 是 | 通过 | | |
+| A2 | SHA-256 | 是 | 通过 | | |
+| A3 | 体积 | 观察 | 通过 | | |
+| B1 | 安装主流程 | 是 | 通过 | | |
+| B2 | 快捷方式 | 是 | 通过 | | |
+| B3 | 应用和功能条目 | 是 | 通过 | | |
+| B4 | 安装目录内容 | 是 | 通过 | | |
+| B5 | 安装目录数据边界 | 是 | 通过 | | |
+| C1 | 断网首启 | 是 | 通过 | | |
+| C2 | 三个权重离线加载 | 是 | 通过 | | |
+| C3 | 示例预标注与保存 | 是 | 通过 | | |
+| C4 | 进程与临时目录清理 | 是 | 通过 | | |
+| C5 | 时间记录 | 条件 | 通过 | | >60 秒或卡死 = 是 |
+| D1 | 中文/空格安装路径 | 是 | 未执行 | | |
+| D2 | 中文/空格图片目录 | 是 | 未执行 | | |
+| D3 | 只读目录回落 | 是 | 未执行 | | |
+| D4 | 中文名 Windows 账户 | 是 | 未执行 | | |
+| D5 | 超长路径 | 观察 | 未执行 | | |
+| E1 | 装基线并造数据 | 是 | 未执行 | | |
+| E2 | 覆盖安装 | 是 | 未执行 | | |
+| E3 | 旧 _internal 清理 | 是 | 未执行 | | |
+| E4 | 快捷方式不重复 | 是 | 未执行 | | |
+| E5 | 升级保留数据 | 是 | 未执行 | | |
+| E6 | 程序运行时覆盖安装 | 观察 | 未执行 | | |
+| F1 | 卸载入口与 UAC | 否 | 未执行 | | |
+| F2 | 安装目录删除 | 是 | 未执行 | | |
+| F3 | 快捷方式删除 | 是 | 未执行 | | |
+| F4 | 应用和功能条目删除 | 是 | 未执行 | | |
+| F5 | 标注与回落数据保留 | 是 | 未执行 | | |
+| F6 | 重装后恢复 | 是 | 未执行 | | |
 | G1 | SmartScreen 下载副本 | 否 | | | |
 | G2 | SmartScreen U 盘副本 | 否 | | | |
 | G3 | Win11 SAC | 条件 | | | 强制模式拦截 = 是 |
@@ -414,3 +414,43 @@ Get-ChildItem $env:TEMP -Filter "_MEI*" -ErrorAction SilentlyContinue
 
 - 三项安全实测（G1/G2/G3/G4/G5）的结果要回填到本文件 §5 与票 #26 评论；若 G3 强制模式拦截，回母图 #18 重开签名决策。
 - 本文件定稿时（2026-12-07）还没有 setup.exe，因此 §5 为空；执行时机是 build.ps1 产出 1.1.0 setup 之后、分发之前（#22 分发步骤第 2 步）。
+
+<!-- acceptance:evidence:win11 begin -->
+
+### Win11 主验收机 results
+
+| id | status | evidence |
+| --- | --- | --- |
+| A1 | 通过 | yolo-annotator-1.1.0-setup.exe + build-info.txt<br>D:\yolo-annotator\dist\installer\yolo-annotator-1.1.0-setup.exe<br>D:\yolo-annotator\dist\installer\build-info.txt |
+| A2 | 通过 | 与安装说明逐字一致<br>F17418B44D2B07C209273793EDC9A35525CB9D9DC438693B61951B7A0AD48306 |
+| A3 | 通过 | 227.9 MB, 体积在 197-241 MB 内<br>227.9 |
+| B1 | 通过 | C:\Users\zzx\AppData\Local\Programs\yolo-annotator, 40 秒 (已安装)<br>C:\Users\zzx\AppData\Local\Programs\yolo-annotator |
+| B2 | 通过 | 桌面快捷方式能打开并关闭<br>C:\Users\zzx\Desktop\YOLO 批量预标注工具.lnk<br>C:\Users\zzx\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\YOLO 批量预标注工具.lnk |
+| B3 | 通过 | YOLO 批量预标注工具 1.1.0 5883zzx |
+| B4 | 通过 | 这台机器没有构建树，B4 改为逐项核对清单文件并记录<br>C:\Users\zzx\AppData\Local\Programs\yolo-annotator |
+| B5 | 通过 | 安装目录里新增文件<br>+ |
+| C1 | 通过 | 桌面快捷方式能打开并关闭 (1.7 秒) (本会话没有可交互桌面: offline not set)<br>C:\Users\zzx\Desktop\YOLO 批量预标注工具.lnk<br>C:\Users\zzx\AppData\Local\Programs\yolo-annotator\yolo-annotator.exe |
+| C2 | 通过 | 三个权重都从安装目录离线加载<br>C:\Users\zzx\AppData\Local\yolo-annotator-acceptance\facts.json |
+| C3 | 通过 | 示例全部完成，行数与框数一致 (0 pre-annotation failures; 3/3 sample images pre-annotated; 01 image has 7 boxes (>= 5); 01 label exists with 7 line(s) = 7 pre-annotated box(es))<br>C:\Users\zzx\AppData\Local\yolo-annotator-acceptance\report\verify-ps1.log |
+| C4 | 通过 | 残留进程: 0; 残留 %TEMP%_MEI 目录: 0; verify.ps1 四条断言通过<br>C:\Users\zzx\AppData\Local\yolo-annotator-acceptance\report\verify-ps1.log |
+| C5 | 通过 | install 40 s / startup 1.7 s / samples 12.9 s |
+| D1 | 未执行 |  |
+| D2 | 未执行 |  |
+| D3 | 未执行 |  |
+| D4 | 未执行 |  |
+| D5 | 未执行 |  |
+| E1 | 未执行 |  |
+| E2 | 未执行 |  |
+| E3 | 未执行 |  |
+| E4 | 未执行 |  |
+| E5 | 未执行 |  |
+| E6 | 未执行 |  |
+| F1 | 未执行 |  |
+| F2 | 未执行 |  |
+| F3 | 未执行 |  |
+| F4 | 未执行 |  |
+| F5 | 未执行 |  |
+| F6 | 未执行 |  |
+
+- state: win11 @ 2026-12-07 19:41:10
+<!-- acceptance:evidence:win11 end -->

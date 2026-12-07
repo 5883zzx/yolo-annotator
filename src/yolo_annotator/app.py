@@ -29,6 +29,11 @@ def main(argv: list[str] | None = None) -> int:
         from .smoke import main as smoke_main
 
         return smoke_main(args[args.index("--smoke"):])
+    # 干净机验收探针（#35）：accept.ps1 用真实 exe 跑 C2/C3，同样不改变正常启动路径。
+    if "--acceptance-probe" in args:
+        from .acceptance import main as acceptance_main
+
+        return acceptance_main(args[args.index("--acceptance-probe"):])
 
     app = QApplication(args)
     app.setApplicationName(APP_NAME)
