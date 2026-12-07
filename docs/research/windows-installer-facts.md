@@ -52,6 +52,18 @@
 - 非管理员安装模式有个反直觉细节：若安装时“管理员权限其实可用”（用户属于管理员组），卸载器会被标记为需要管理员权限（与管理员安装模式相同），即使安装本身没有提权。
   来源：<https://jrsoftware.org/ishelp/topic_admininstallmode.htm>
 
+### 1.1 安装布局与身份（2026-12-07 补查，票 21 决策前提）
+
+- 非管理员安装模式（`PrivilegesRequired=lowest`）下，`auto*` 常数走“非管理员”那一列：`{autopf}` → `{userpf}`，`{autoprograms}` → `{userprograms}`。`{userpf}` 在 Windows 7+ 是“当前用户的 Program Files”（Win10/11 即 `%LOCALAPPDATA%\Programs`）；只有 Win7 之前才回落到 `{localappdata}\Programs`。因此 `DefaultDirName={autopf}\yolo-annotator` 与写死 `{localappdata}\Programs` 在目标机器上是同一条路径。
+  来源：<https://jrsoftware.org/ishelp/topic_consts.htm>
+- `AppId` 默认等于 `AppName`；**不用于任何显示**；值写进 `unins???.dat`，后续安装只有 AppId 相同才会追加到同一份卸载日志；卸载注册表键名 = `AppId` + `_is1`。
+  来源：<https://jrsoftware.org/ishelp/topic_setup_appid.htm>
+- `AppVersion` 在未设 `AppVerName` 时必填，显示在“应用和功能”的 Version 列，并用于卸载注册表的 MajorVersion/MinorVersion。
+  来源：<https://jrsoftware.org/ishelp/topic_setup_appversion.htm>
+- `UsePreviousAppDir` 默认 yes：启动时查注册表，同一 AppId 已装则用旧目录作默认值；`Uninstallable=no` 的旧安装没有这些注册项，无法沿用。
+  来源：<https://jrsoftware.org/ishelp/topic_setup_usepreviousappdir.htm>
+- `DisableProgramGroupPage` 默认 auto：找到上次安装的开始菜单文件夹名时不显示该页。
+  来源：<https://jrsoftware.org/ishelp/topic_setup_disableprogramgrouppage.htm>
 **对本项目的结论**
 - 选型：Inno Setup 7.1.1（官方推荐）或 6.x（保守），完全覆盖“当前用户安装 + 快捷方式 + 卸载 + LZMA2 + 简体中文 + 签名”全部需求，零运行时依赖。
 - 关键指令：`PrivilegesRequired=lowest`、`DefaultDirName={autopf}\yolo-annotator`、`Compression=lzma2/max`、`[Languages] MessagesFile: "compiler:Languages\ChineseSimplified.isl"`、`[Tasks] Name: desktopicon`、`[Icons]` 用 `{autodesktop}\YOLO Annotator` 与 `{group}\...`、`Uninstallable=yes`（默认）。
