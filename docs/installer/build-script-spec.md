@@ -6,7 +6,7 @@
 
 ## 0. 一句话
 
-一条 `.\build.ps1` 从干净 venv 产出 `dist\installer\yolo-annotator-setup-1.1.0.exe`、`SHA256SUMS.txt` 和 `build-info.txt`；任一步失败即停，`dist\installer` 里不会出现半成品。
+一条 `.\build.ps1` 从干净 venv 产出 `dist\installer\yolo-annotator-1.1.0-setup.exe` 和 `build-info.txt`（含 SHA-256）；任一步失败即停，`dist\installer` 里不会出现半成品。发布物命名与哈希口径按《安装包体积与分发方式》#22：不单发独立校验和文件，哈希写进 `安装说明.txt`。
 
 ## 1. 已定决策（2026-12-07，Q1–Q6 全部取推荐）
 
@@ -18,7 +18,7 @@
 | 自检强度 | `build.ps1` 做静态自检并阻断；E2E 冒烟另放 `verify.ps1`，发版前必须通过 |
 | 权重缺失 | 直接失败，提示先跑 `download_weights.ps1`；构建过程不下载权重 |
 | 产物目录 | 最终 `dist\installer\`；中间 `build\installer-stage\`、`build\installer-out\`；失败清理，`-KeepStage` 保留排查 |
-| 版本号 | 唯一来源 `src\yolo_annotator\__init__.py` 的 `__version__`；本次升到 `1.1.0` |
+| 版本号 | 唯一来源 `src\yolo_annotator\__init__.py` 的 `__version__`；本次升到 `1.1.0`（#22 评论里的 1.0.0 是早于本次决策的旧示例，以 `__version__` 为准） |
 
 ## 2. 输入与前置条件
 
@@ -53,8 +53,8 @@ build\
 dist\
 ├─ yolo-annotator\       PyInstaller onedir 产物（-SkipAppBuild 时复用）
 └─ installer\
-   ├─ yolo-annotator-setup-<版本>.exe
-   ├─ SHA256SUMS.txt
+   ├─ yolo-annotator-<版本>-setup.exe
+   ├─ （发布时另配 安装说明.txt，由 #19 定稿，含 setup 的 SHA-256）
    └─ build-info.txt
 ```
 
@@ -65,7 +65,7 @@ dist\
 1. `$ErrorActionPreference = 'Stop'`，并记录开始时间、仓库根、Git commit（`git rev-parse HEAD`）与是否 dirty；dirty 只警告，不阻断（发版前应手工确认）。
 2. 检查第 2 节的全部输入与 `ISCC.exe`；缺失项一次性列全后退出，不进入构建。
 3. 解析 `__version__`：`^__version__\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"`；解析失败即失败。
-4. 若目标 `dist\installer\yolo-annotator-setup-<版本>.exe` 已存在，先停下并提示；需要覆盖时显式传 `-Force`。
+4. 若目标 `dist\installer\yolo-annotator-<版本>-setup.exe` 已存在，先停下并提示；需要覆盖时显式传 `-Force`。
 
 ### S1 环境
 
@@ -99,14 +99,14 @@ dist\
 ### S4 编译安装器
 
 1. 运行 `ISCC.exe /DAppVersion=<版本> /DStageDir=<staging 绝对路径> /Obuild\installer-out installer\yolo-annotator.iss`。
-2. 断言退出码 0，且 `build\installer-out\yolo-annotator-setup-<版本>.exe` 存在、体积在 **197–241 MB**（#25 的 218.7 MB ±10%）。
+2. 断言退出码 0，且 `build\installer-out\yolo-annotator-<版本>-setup.exe` 存在、体积在 **197–241 MB**（#25 的 218.7 MB ±10%）。
 3. 不改 `.iss` 的压缩档位：首版按 #21 的 `Compression=lzma2/max` + `SolidCompression=no`；分卷与 `ultra64` 归 #22。
 
 ### S5 落盘与校验
 
 1. 只有 S4 全部通过后，才把 setup 从 `build\installer-out\` 移到 `dist\installer\`；同名文件存在时要求 `-Force`。
-2. 计算 SHA-256，写 `dist\installer\SHA256SUMS.txt`，格式 `<小写 hex>  <文件名>`（两空格，UTF-8 无 BOM）。
-3. 写 `dist\installer\build-info.txt`：版本、Git commit、是否 dirty、构建时间、Python / PyInstaller / Inno Setup 版本、setup 文件名与 SHA-256、staging 文件数与体积。
+2. 计算 setup 的 SHA-256，打印到控制台，并写进 `dist\installer\build-info.txt`。按 #22 不生成独立 `SHA256SUMS.txt`；发布时人工把哈希抄进 `安装说明.txt`（模板归 #19）。
+3. `build-info.txt` 内容：版本、Git commit、是否 dirty、构建时间、Python / PyInstaller / Inno Setup 版本、setup 文件名与 SHA-256、staging 文件数与体积。
 4. 再次读取 setup 的文件版本资源，确认等于 `__version__`；失败则删除本次生成的 setup 并退出非零。
 
 ### S6 失败与清理
@@ -128,7 +128,7 @@ dist\
 
 - 除 #21 已定的选项外，`[Files]` 的源改为 `{#StageDir}\*`，`DestDir: "{app}"`；
 - `InfoBeforeFile={#StageDir}\THIRD-PARTY-NOTICES.txt`；
-- `OutputBaseFilename=yolo-annotator-setup-{#AppVersion}`；
+- `OutputBaseFilename=yolo-annotator-{#AppVersion}-setup`（按 #22 的发布物命名，覆盖 #21 表里的写法）；
 - `[UninstallDelete]` 保持不写，卸载只删安装时铺下的文件。
 
 ## 6. `verify.ps1`（独立冒烟）
@@ -143,7 +143,7 @@ dist\
 ## 7. 成功标准
 
 - `build.ps1` 退出码 0；
-- `dist\installer\` 里出现 setup、`SHA256SUMS.txt`、`build-info.txt`，且哈希自校验一致；
+- `dist\installer\` 里出现 `yolo-annotator-<版本>-setup.exe` 与 `build-info.txt`，且哈希自校验一致；
 - setup 版本资源 = `1.1.0`，安装后为当前用户安装、无 UAC；
 - `verify.ps1` 的 4 条断言全过；
 - 全过程无手工删文件、无交互输入。
