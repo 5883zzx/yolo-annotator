@@ -1,6 +1,8 @@
-# Windows 一键安装包事实核查（Inno Setup / NSIS / MSIX / PyInstaller / 代码签名 / Ultralytics AGPL）
+# Windows 一键安装包事实核查（Inno Setup / NSIS / MSIX / PyInstaller / 代码签名 / SmartScreen）
 
-> 核查日期：2026-12-07。软件基线：Inno Setup **7.1.1 / 6.7.4**（2026-10-28 发布）、NSIS 3.x（官方手册）、PyInstaller **6.22.3**（文档站当前版本）、torch **2.15.0**（PyPI 当前版）、Ultralytics 文档站 2026-12 版（YOLO26 为最新代，YOLO11 为上一代）、Microsoft Learn（2026-11 更新）。
+> 分发合规（AGPL 义务、第三方声明、源码获取方式）另见专篇 [agpl-3.0-distribution-facts.md](agpl-3.0-distribution-facts.md)，本文只留结论与链接。
+
+> 核查日期：2026-12-07。软件基线：Inno Setup **7.1.1**（2026-10-28 发布，官方推荐版本；6.x 见旧版下载页）、NSIS 3.x（官方手册）、PyInstaller **6.22.3**（文档站当前版本）、torch **2.15.0**（PyPI 当前版）、Ultralytics 文档站 2026-12 版（YOLO26 为最新代，YOLO11 为上一代）、Microsoft Learn（2026-11 更新）。
 > 原则：只记录能从官方文档、官方源码/手册或许可证原文直接读到的事实；未能核实的条目显式标 TODO。本文只做事实核查，未安装任何软件、未修改代码。
 
 ## 0. 项目现状（核查对象）
@@ -11,7 +13,7 @@
 ## 1. Inno Setup
 
 **事实**
-- 当前版本 7.1.1 与 6.7.4 同日发布（2026-10-28）；Inno Setup 7 增加了扩展长度路径支持，官方称“移除了 MAX_PATH 限制”，并可构建 32/64 位安装包。
+- 官方推荐版本 7.1.1 于 2026-10-28 发布（另有 6.x 旧版下载页）；Inno Setup 7 增加了扩展长度路径支持，官方称“移除了 MAX_PATH 限制”，且 32/64 位安装器都可由任一版本构建。
   来源：<https://jrsoftware.org/isdl.php>
 - 官方功能清单明确包含：非管理员（non administrative）安装、生成单个 EXE、磁盘分卷（disk spanning）、完整卸载、桌面/开始菜单快捷方式、LZMA/LZMA2 压缩、多语言、数字签名安装包与卸载器、静默安装。
   来源：<https://jrsoftware.org/inno-setup>
@@ -43,13 +45,18 @@
   来源：<https://jrsoftware.org/ishelp/topic_setup_signtool.htm>
 - 许可：官网写明 Inno Setup 是受版权保护的软件，“分发与使用有一些限制，详见 LICENSE.TXT”，并写“所有商业用户被请求购买商业许可”。商业许可页 Q&A 明确：**并非强制**（"It is not strictly required"），但年收入超过 5000 美元的营利组织/个人属于商业用户；**部署/运行用 Inno 构建的安装包本身不算“使用” Inno**；尚未发布产品时可稍后购买。
   来源：<https://jrsoftware.org/inno-setup>、<https://jrsoftware.org/inno-setup/purchase>
-- 大规模安装：官方文档未给出“文件数/总字节数上限”的条目（本次未检索到）；但 7.x 移除了 MAX_PATH 限制，且 64 位 Setup 才支持大于 1 GB 的压缩字典。
-  来源：<https://jrsoftware.org/isdl.php>、<https://jrsoftware.org/ishelp/topic_setup_compression.htm>
+- 官方 FAQ 明确：“Inno Setup places no arbitrary limits on how many files, shortcuts, registry entries, etc.”——文件数没有硬上限。
+  来源：<https://jrsoftware.org/isfaq.php>
+- 6.5.2（2025-09-10）的发布说明：“The size limit of 2 GB for a single Setup.exe and for disk slices has been removed”；不启用分卷时单个 Setup.exe 上限从近 2 GB 提到“nearly 4 GB”（接近 Windows 支持的极限）；但大体积（尤其是已签名的）exe 启动仍慢，官方因此仍建议对大包启用磁盘分卷。
+  来源：<https://jrsoftware.org/files/is6-whatsnew.htm>（6.5.2 段）
+- 非管理员安装模式有个反直觉细节：若安装时“管理员权限其实可用”（用户属于管理员组），卸载器会被标记为需要管理员权限（与管理员安装模式相同），即使安装本身没有提权。
+  来源：<https://jrsoftware.org/ishelp/topic_admininstallmode.htm>
 
 **对本项目的结论**
-- 选型：Inno Setup 6.7.4（稳妥）或 7.1.1（要扩展长度路径时），完全覆盖“当前用户安装 + 快捷方式 + 卸载 + LZMA2 + 简体中文 + 签名”全部需求，零运行时依赖。
+- 选型：Inno Setup 7.1.1（官方推荐）或 6.x（保守），完全覆盖“当前用户安装 + 快捷方式 + 卸载 + LZMA2 + 简体中文 + 签名”全部需求，零运行时依赖。
 - 关键指令：`PrivilegesRequired=lowest`、`DefaultDirName={autopf}\yolo-annotator`、`Compression=lzma2/max`、`[Languages] MessagesFile: "compiler:Languages\ChineseSimplified.isl"`、`[Tasks] Name: desktopicon`、`[Icons]` 用 `{autodesktop}\YOLO Annotator` 与 `{group}\...`、`Uninstallable=yes`（默认）。
-- 4243 个文件 / 944 MB 不构成已文档化的障碍；真正需要实测的是**压缩耗时与安装耗时**（见第 7 节 TODO）。
+- 4243 个文件没有数量上限（FAQ）；944 MB 远低于单文件 near-4 GB 的上限（6.5.2 起）。真正需要实测的是**压缩耗时、安装耗时与包体**（见第 7 节 TODO）。
+- **“零 UAC”只保证安装过程**：在管理员组账户上，卸载器会被标记为需要管理员权限，卸载时会弹 UAC。这一条会写进干净机验收，不能向用户承诺“全程无 UAC”。
 - 若签名：944 MB 的 Setup 会因签名校验在启动时明显变慢，官方给的解法是磁盘分卷——但这会变成 `setup.exe + setup-1.bin`，与“单个 setup.exe”体验冲突，需要在“签名”与“单文件”之间做取舍。
 - 商业许可：个人/小规模（年收入 ≤ 5000 美元）不强制购买；如果是公司产品，按官方“请求”买商业许可即可，不买也不影响分发合法性表述（官网只说 requested）。
 
@@ -154,28 +161,16 @@
 - EV 不值得为 SmartScreen 多花钱；个人开发者（尤其不在美/加）用不了 Artifact Signing，现实路径是 OV 证书 + 硬件令牌（约 $150–300/年，外加令牌物流与身份审核）。
 - 现实预期：即使签名，也要积累“数周 + 数百次干净安装”才可能不再弹窗；对一个内部/小圈子工具，这意味着首次分发阶段基本一定会遇到警告，需要在下载页写清“为什么会有提示、如何继续”。
 
-## 6. Ultralytics 许可（AGPL-3.0 / 商业授权 / 权重）
+## 6. Ultralytics 许可（只留结论，细节见专篇）
 
 **事实**
-- 官方给出两种许可：**AGPL-3.0**（OSI 认证，适合学生/爱好者/开源项目）与 **Enterprise License**（“允许把 Ultralytics 软件与 AI 模型集成进商业产品与服务，绕过 AGPL-3.0 的开源要求”）。
-  来源：<https://docs.ultralytics.com/>（YOLO Licenses 一节）
-- 官方许可页列出“必须买 Enterprise License”的触发条件，包括：任何商业产品或服务、专有/闭源软件、内部业务工具、SaaS/API/云服务、嵌入式部署（硬件/边缘/机器人/相机/家电）、**在专有或商业场景使用自训练或微调的 YOLO 模型**、以及不完全开源的研发项目。
-  来源：<https://www.ultralytics.com/license>
-- AGPL-3.0 原文（分发义务）：
-  - §4：分发源码副本时须显著附上版权声明、保留本许可声明与免责声明，并**随程序给接收者一份本许可证**。
-  - §5(c)：基于本程序的作品整体必须按本许可授权给任何拿到副本的人，“无论它们如何打包”。
-  - §6：以目标码形式分发时，必须一并提供**机器可读的 Corresponding Source**（或至少三年有效的书面报价/网络下载方式）。
-  - “Corresponding Source” 指生成、安装并运行目标码、以及修改该作品所需的全部源码（不含系统库与通用工具）。
-  - §13：若修改了程序并支持远程网络交互，必须向这些用户提供获取其版本 Corresponding Source 的途径。
-  来源：<https://opensource.org/license/agpl-3.0>（AGPL-3.0 全文，OSI 镜像）
-- 把 ultralytics 库用 PyInstaller 打进 onedir 属于“打包成一个程序分发”，不是“系统库”例外；按 §5(c) 的措辞，整个作品（含本项目代码）需以 AGPL 授权。
-  来源：<https://opensource.org/license/agpl-3.0>（条文本身）
+- ultralytics 代码与 `yolo11*.pt` 权重是 **AGPL-3.0 / 商业授权双轨**；官方 licensing 页把闭源产品、内部工具、SaaS、嵌入式、自训练/微调权重都列为需要 Enterprise License 的情形。
+  来源：<https://www.ultralytics.com/license>、<https://github.com/ultralytics/ultralytics/blob/main/README.md>
+- 打包成 setup.exe 交给别人 = AGPL 的 convey；§6 要求随对象码提供 Corresponding Source 的清晰、长期获取方式，§5(c) 要求整个作品按 AGPL 授权（“regardless of how they are packaged”）。
+  来源：<https://opensource.org/license/agpl-3-0>（AGPL-3.0 全文，OSI 镜像）
 
 **对本项目的结论**
-- 如果本项目**开源并以 AGPL-3.0 发布**：可以自由分发打包好的 setup.exe，但必须随包提供完整 Corresponding Source（本项目源码 + 所用 ultralytics 版本源码或获取方式）、AGPL 许可证文本、版权声明；安装目录或“关于”对话框里给出源码获取链接即可满足“提供获取方式”。
-- 如果本项目**闭源或用于商业产品**：按官方措辞需要 Enterprise License；“只是内部工具/给朋友用”也落在官方列举的 “internal business tools” 风险区，需要按实际分发范围判断。
-- **权重同样在许可范围内**：官方把 “Ultralytics software and AI models” 并列写进 Enterprise 的覆盖对象，并点名“自训练/微调模型用于专有或商业场景”需商业许可；yolo11*.pt 不能当作“免费模型”单独摘出去。
-- TODO：本环境无法读取 GitHub 上的 `ultralytics/ultralytics/LICENSE` 原文（DNS 屏蔽），以上以官方文档站与许可页 + AGPL 标准文本为准；落地前应把仓库内 LICENSE 与所锁定 ultralytics 版本的 LICENSE 一并抄进安装包。
+- 完整合规动作清单（随包许可文本、第三方声明、源码获取方式、不能对外说的话）见专篇 [agpl-3.0-distribution-facts.md](agpl-3.0-distribution-facts.md)；许可票直接引用专篇，本文不重复。
 
 ## 7. 体积与压缩量级
 
@@ -195,11 +190,11 @@
 
 ## 附：核查边界 / TODO
 
-- **版本口径**：Inno Setup 以 7.1.1/6.7.4（2026-10-28）为准；若项目锁定 6.x，个别 7.x 行为（扩展长度路径）不适用。
-- **TODO：Inno Setup 文件数/总大小上限**——官方文档未见明确条目，4243 文件/944 MB 只能靠实测（编译时间、安装时间、内存）。
+- **版本口径**：Inno Setup 以官方推荐的 7.1.1（2026-10-28）为准；6.x 仍可用，但个别 7.x 行为（扩展长度路径、near-4 GB 单文件上限）不适用。
+- **TODO：卸载器在管理员组账户上是否真的弹 UAC**——官方 admininstallmode 页给出的是机制说明，需在目标机实测卸载流程。
 - **TODO：Inno 简体中文 .isl 的准确文件名**——官方翻译页只说明“官方翻译随安装捆绑、6.5.0+”，未给出文件名；落地时以安装目录 `Languages\` 下的实际文件名为准。
 - **TODO：Inno LICENSE.TXT 原文**——官网只写“有限制，详见 LICENSE.TXT”，该文件在安装包内，本环境读不到；商业分发结论仅依据官网与商业许可页的 “not strictly required / requested” 措辞。
-- **TODO：NSIS 当前 3.x 的安装包体积上限**——只有旧版官方页面写 2 GB；官方手册直连被 Cloudflare 拦截，未能逐字引用当前版本。
+- **TODO：NSIS 当前 3.x 的安装包体积上限**——二手转述称 3.13 文档写 "Installers can be as large as 2GB"，但本环境读不到官方仓库原文（raw.githubusercontent.com 被解析到 127.0.0.1），未能逐字核实。
 - **TODO：NSIS 的 ARP（添加/删除程序）登记是否内置**——本次只核实了 `WriteUninstaller` 需要手写 `[Uninstall]` 段，登记行为未取到一手原文。
 - **TODO：Squirrel.Windows**——官方文档仅在 GitHub，本环境不可达，未做任何结论。
 - **TODO：PyInstaller 杀毒误报的官方说明**——文档站无专节，官方 wiki FAQ 不可达；只能引用 CHANGES 中间接条目。
