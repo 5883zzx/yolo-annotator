@@ -179,8 +179,8 @@ try {
     }
     $AppVersion = $Matches[1]
     Write-Host "Version: $AppVersion"
-    if ($AppVersion -ne "1.1.0") {
-        Write-Warning "This ticket expects version 1.1.0; current __version__ is $AppVersion"
+    if ($AppVersion -ne "1.1.1") {
+        Write-Warning "This ticket expects version 1.1.1; current __version__ is $AppVersion"
     }
 
     if (-not $SkipAppBuild) {

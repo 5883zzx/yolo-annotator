@@ -27,12 +27,17 @@ class ModelUnavailable(RuntimeError):
     """权重拿不到、依赖没装、或 ultralytics 起不来。"""
 
 
-def _torch_available() -> bool:
+def _torch_probe() -> tuple[bool, BaseException | None]:
+    """试导入 torch，连原因一起返回；调用方决定怎么翻译给用户。"""
     try:
         import torch  # noqa: F401
-    except Exception:
-        return False
-    return True
+    except Exception as exc:
+        return False, exc
+    return True, None
+
+
+def _torch_available() -> bool:
+    return _torch_probe()[0]
 
 
 _OFFICIAL_ASSET_URL = "https://github.com/ultralytics/assets/releases/download/v8.4.0/{name}"
@@ -284,10 +289,13 @@ class Detector:
     def load(self) -> "Detector":
         if self._model is not None:
             return self
-        if not _torch_available():
-            raise ModelUnavailable(
-                "没有找到 torch。请先激活虚拟环境并安装依赖：pip install -r requirements.txt"
-            )
+        ok, torch_error = _torch_probe()
+        if not ok:
+            # 安装版里给 pip 建议是错的：把真实异常和「重新安装」写清楚，同时留日志。
+            from .diagnostics import describe_runtime_failure, write_startup_log
+
+            write_startup_log("导入 torch", torch_error)
+            raise ModelUnavailable(describe_runtime_failure("导入 torch", torch_error))
 
         # 只给路径不给文件名时，尽早报错，别让它去下载一个不存在的文件
         problem = weights_problem(self.weights)

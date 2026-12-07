@@ -34,6 +34,16 @@ def main(argv: list[str] | None = None) -> int:
         from .acceptance import main as acceptance_main
 
         return acceptance_main(args[args.index("--acceptance-probe"):])
+    # 安装器装完后用它证明「这台机器真能跑」；失败时结果写进诊断目录。
+    if "--self-check" in args:
+        from .selfcheck import main as selfcheck_main
+
+        return selfcheck_main(args[args.index("--self-check"):])
+    # 失败页/程序内「导出诊断信息」用它打包日志与系统信息。
+    if "--export-diagnostics" in args:
+        from .diagnostics import export_main
+
+        return export_main(args[args.index("--export-diagnostics"):])
 
     app = QApplication(args)
     app.setApplicationName(APP_NAME)
@@ -44,6 +54,7 @@ def main(argv: list[str] | None = None) -> int:
 
     window = MainWindow()
     window.show()
+    window.start_startup_check()
     return app.exec()
 
 

@@ -161,7 +161,7 @@ def test_load_uses_the_device_probe_and_keeps_the_reason(monkeypatch):
 
     from yolo_annotator import detector as detector_module
 
-    monkeypatch.setattr(detector_module, "_torch_available", lambda: True)
+    monkeypatch.setattr(detector_module, "_torch_probe", lambda: (True, None))
     monkeypatch.setattr(detector_module, "_probe_cuda", lambda: (False, None))
 
     class FakeYOLO:
@@ -202,3 +202,27 @@ def test_load_respects_an_explicit_cpu(monkeypatch):
 
     assert detector.device == "cpu"
     assert detector.device_fell_back is False
+
+
+def test_frozen_load_without_torch_tells_the_user_to_reinstall(monkeypatch, tmp_path):
+    """安装版里 import torch 失败不是缺依赖，不能再让人 pip install。"""
+    import sys
+
+    import pytest
+
+    from yolo_annotator import detector as detector_module
+    from yolo_annotator.detector import Detector, ModelUnavailable
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setitem(sys.modules, "torch", None)  # 让 import torch 真的失败
+
+    detector = Detector("yolo11s.pt", device="cpu")
+
+    with pytest.raises(ModelUnavailable) as info:
+        detector.load()
+
+    text = str(info.value)
+    assert "重新运行安装包" in text
+    assert "pip install" not in text
+    assert (tmp_path / "yolo-annotator" / "startup-error.log").is_file()

@@ -77,12 +77,54 @@ class MainWindow(QMainWindow):
         self._size: tuple[int, int] = (0, 0)
         self._dirty = False
         self._worker: BatchWorker | None = None
+        self._startup_check = None
         self._cache: OrderedDict[str, QImage] = OrderedDict()
         self._row_of: dict[str, int] = {}
 
         self._build_ui()
         self._bind_shortcuts()
         self._update_actions()
+
+    # ------------------------------------------------------- 启动环境自检
+    def start_startup_check(self) -> None:
+        """后台做一次轻量自检；失败弹一次提示，不挡主界面。"""
+        if self._startup_check is not None:
+            return
+        from .startup_check import StartupCheck
+
+        check = StartupCheck(self)
+        check.problem.connect(self._on_startup_problem)
+        check.finished.connect(check.deleteLater)
+        self._startup_check = check
+        check.start()
+
+    def _on_startup_problem(self, message: str) -> None:
+        self._startup_check = None
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Critical)
+        box.setWindowTitle("运行环境自检没有通过")
+        box.setText(message)
+        export_button = box.addButton("导出诊断信息", QMessageBox.ActionRole)
+        box.addButton("关闭", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is export_button:
+            self._export_diagnostics()
+
+    def _export_diagnostics(self) -> None:
+        from ..diagnostics import export_diagnostics
+
+        default = str(Path.home() / "yolo-annotator-诊断.zip")
+        filename, _ = QFileDialog.getSaveFileName(
+            self, "导出诊断信息", default, "Zip (*.zip)"
+        )
+        if not filename:
+            return
+        try:
+            path = export_diagnostics(filename)
+        except Exception as exc:
+            QMessageBox.warning(self, "导出失败", f"{type(exc).__name__}: {exc}")
+            return
+        QMessageBox.information(self, "已导出", f"诊断信息已保存到：\n{path}")
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:

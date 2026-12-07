@@ -134,6 +134,7 @@ Get-ChildItem $env:TEMP -Filter "_MEI*" -ErrorAction SilentlyContinue
 
 - 步骤：双击下载副本 → 记录 SmartScreen（G1）→ 更多信息 → 仍要运行 → 按向导下一步。
 - 预期：安装器简体中文；不出现许可页、不出现语言选择页；首次显示目录页，默认 `%LOCALAPPDATA%\Programs\yolo-annotator`；任务页「创建桌面快捷方式」默认勾选；完成页「运行」默认勾选、「查看使用说明」默认不勾；全程无 UAC。
+- 自检：复制完文件后安装器自动跑 `yolo-annotator.exe --self-check`（约 10–30 秒）。通过时完成页写「运行环境自检已通过」；未通过时完成页红字写原因并出现「导出诊断信息」勾选项，且不显示「运行」勾选。**完成页绿字是 B1 通过的必要条件。**
 - 阻断：是（弹 UAC、装不上、默认目录不对、页面语言不对）。
 
 #### B2 快捷方式
@@ -145,7 +146,7 @@ Get-ChildItem $env:TEMP -Filter "_MEI*" -ErrorAction SilentlyContinue
 #### B3 应用和功能条目
 
 - 步骤：设置 → 应用 → 已安装的应用，找「YOLO 批量预标注工具」。
-- 预期：名称、版本 1.1.0、发布者 5883zzx、图标正确。
+- 预期：名称、版本号与安装包文件名一致（当前 1.1.1）、发布者 5883zzx、图标正确。
 - 阻断：是。
 
 #### B4 安装目录内容

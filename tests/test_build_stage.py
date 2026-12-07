@@ -11,6 +11,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from yolo_annotator import __version__ as APP_VERSION
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "installer" / "build-stage.ps1"
 
@@ -91,9 +93,9 @@ def _common(inputs: dict[str, Path], out: Path | None = None) -> list[str]:
         "-LicenseFile",
         str(inputs["license"]),
         "-AppVersion",
-        "1.1.0",
+        APP_VERSION,
         "-Tag",
-        "v1.1.0",
+        f"v{APP_VERSION}",
         "-BuildDate",
         "2026-12-07",
     ]
@@ -122,7 +124,7 @@ def test_stage_assembles_full_tree(tmp_path: Path):
     ):
         assert (out / name).exists(), name
     assert not (out / "源码").exists()
-    assert "源码 tag：v1.1.0" in (out / "SOURCE.txt").read_text(encoding="utf-8-sig")
+    assert f"源码 tag：v{APP_VERSION}" in (out / "SOURCE.txt").read_text(encoding="utf-8-sig")
     assert "numpy 2.5.5" in (out / "licenses" / "THIRD-PARTY-NOTICES.txt").read_text(
         encoding="utf-8-sig"
     )
@@ -142,7 +144,7 @@ def test_tag_is_required(tmp_path: Path):
     inputs = _make_inputs(tmp_path)
     args = _common(inputs)
     args.remove("-Tag")
-    args.remove("v1.1.0")
+    args.remove(f"v{APP_VERSION}")
     result = _run(*args)
     assert result.returncode != 0
     assert not inputs["out"].exists()

@@ -83,10 +83,66 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\yolo-annotator.exe"; Working
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\yolo-annotator.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\yolo-annotator.exe"; Description: "运行 {#AppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\yolo-annotator.exe"; Description: "运行 {#AppName}"; Flags: nowait postinstall skipifsilent; Check: SelfCheckPassed
 Filename: "{sys}\notepad.exe"; Parameters: """{app}\使用说明.md"""; Description: "查看使用说明"; Flags: nowait postinstall skipifsilent unchecked
+; 自检没通过时给一个一键导出诊断的入口，让对方把 zip 发回来。
+Filename: "{app}\yolo-annotator.exe"; Parameters: "--export-diagnostics ""{userdesktop}\yolo-annotator-诊断.zip"""; Description: "导出诊断信息（发给分发者）"; Flags: postinstall nowait skipifsilent; Check: SelfCheckFailed
 
 [Code]
+var
+  SelfCheckOk: Boolean;
+
+function SelfCheckPassed: Boolean;
+begin
+  Result := SelfCheckOk;
+end;
+
+function SelfCheckFailed: Boolean;
+begin
+  Result := not SelfCheckOk;
+end;
+
+function ReadSelfCheckMessage: String;
+var
+  Text, Marker: String;
+  Position: Integer;
+begin
+  Result := '';
+  if LoadStringFromFile(ExpandConstant('{localappdata}\yolo-annotator\selfcheck-result.txt'), Text) then
+  begin
+    Marker := 'message=';
+    Position := Pos(Marker, Text);
+    if Position > 0 then
+      Result := Trim(Copy(Text, Position + Length(Marker), 240));
+  end;
+end;
+
+procedure RunSelfCheck;
+var
+  ResultCode: Integer;
+  Parameters: String;
+begin
+  Parameters := '--self-check --self-check-model yolo11n.pt --self-check-timeout 180';
+  SelfCheckOk :=
+    Exec(
+      ExpandConstant('{app}\yolo-annotator.exe'),
+      Parameters,
+      ExpandConstant('{app}'),
+      SW_HIDE,
+      ewWaitUntilTerminated,
+      ResultCode
+    ) and (ResultCode = 0);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    WizardForm.StatusLabel.Caption := '正在检查运行环境（首次约 10–30 秒）…';
+    RunSelfCheck;
+  end;
+end;
+
 procedure InitializeWizard;
 begin
   WizardForm.WelcomeLabel1.Caption := '欢迎安装 ' + ExpandConstant('{#AppName}');
@@ -96,9 +152,24 @@ begin
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
+var
+  Message: String;
 begin
   if CurPageID = wpFinished then
-    WizardForm.FinishedLabel.Caption :=
-      '安装完成。卸载请在「设置 → 应用」里找到「' + ExpandConstant('{#AppName}') + '」。' + #13#10 +
-      '卸载不会删除你的标注数据。';
+  begin
+    if SelfCheckOk then
+      WizardForm.FinishedLabel.Caption :=
+        '安装完成，运行环境自检已通过。卸载请在「设置 → 应用」里找到「' + ExpandConstant('{#AppName}') + '」。' + #13#10 +
+        '卸载不会删除你的标注数据。'
+    else
+    begin
+      Message := ReadSelfCheckMessage;
+      if Message = '' then
+        Message := '运行环境自检没有通过，具体原因已写入日志。';
+      WizardForm.FinishedHeadingLabel.Font.Color := clRed;
+      WizardForm.FinishedLabel.Caption :=
+        '安装文件已写入，但运行环境自检没有通过：' + #13#10 + Message + #13#10#13#10 +
+        '请勾选下面的「导出诊断信息」，把生成的 zip 发给分发者；也可以重新运行安装包修复。';
+    end;
+  end;
 end;
