@@ -37,7 +37,7 @@
 | `_internal/ultralytics` | 368 | 4.1 MB | cfg yaml、资产与 .py 源码（同样 `pyz+py` 重复） |
 | `_internal/torchvision` | 192 | 4.1 MB | NMS 的 `_C_stable.pyd` 必需，其余是 import 链上的模型代码 |
 | 其他（sqlite3、base_library.zip、shiboken6、unicodedata.pyd、tzdata、contourpy 等） | — | ~12 MB | 逐个 <2 MB |
-| 示例图 `01-街景.jpg` / `02-街景.jpg` / `03-空白.png` | 3 | 0.18 MB | 构建时放在 exe 旁 |
+| 示例图 `01-街景.jpg` / `02-街景.jpg` / `03-空白.png` | 3 | 0.47 MB | 构建时放在 exe 旁；#27 换图后由 0.18 MB 变为 0.47 MB |
 
 ## 2. CPU-only 核查：已成立
 
@@ -119,7 +119,7 @@ dist/yolo-annotator/
 ├─ yolo11n.pt                     5.4 MB   ← 三个权重与示例图在 exe 旁
 ├─ yolo11s.pt                    18.4 MB
 ├─ yolo11m.pt                    38.8 MB
-├─ 01-街景.jpg / 02-街景.jpg / 03-空白.png  0.18 MB
+├─ 01-街景.jpg / 02-街景.jpg / 03-空白.png  0.47 MB（#27 换图后）
 └─ _internal/                  589.6 MB
    ├─ torch/                    370.2 MB   （torch_cpu.dll 295.2、torch_python.dll 19.5、其余 .py/.dll）
    ├─ cv2/                       86.3 MB   （只剩 cv2.pyd）

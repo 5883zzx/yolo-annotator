@@ -92,7 +92,7 @@ dist\
 2. 把 `dist\yolo-annotator\*` 原样复制到 staging 根。
 3. 复制三个权重到 staging 根；缺失即停（提示 `download_weights.ps1`）。
 4. 复制 `sample-data\` 到 `staging\sample-data\`（保留文件夹，不再散落到根目录）；复制 `docs\使用说明.md`、`LICENSE` 到 staging 根，并把 `LICENSE` 另存一份到 `staging\licenses\MIT-yolo-annotator.txt`（与根 `LICENSE` 同内容，供许可索引指向）。
-5. 生成许可材料：以 `dist\yolo-annotator\` 最终树为输入，扫每个 `*.dist-info\METADATA` 出组件表，与 `installer\licenses\` 的模板/固定全文拼装成 `build\installer-stage\licenses\THIRD-PARTY-NOTICES.txt`（UTF-8 BOM），并把 `installer\licenses\` 的固定全文原样复制到 `staging\licenses\`。写入版本号与源码 tag（tag 未传即失败）。目录为空或模板缺失即停。
+5. 生成许可材料：以 `dist\yolo-annotator\` 最终树为输入，扫每个 `*.dist-info\METADATA` 出组件表，与 `installer\licenses\` 的模板/固定全文拼装成 `build\installer-stage\licenses\THIRD-PARTY-NOTICES.txt`（UTF-8 BOM），并把 `installer\licenses\` 的固定全文原样复制到 `staging\licenses\`。写入版本号与源码 tag（tag 未传即失败）。目录为空或模板缺失即停。模板须含一段固定的「示例图片」声明（不走 dist-info 扫描）：`sample-data/` 两张街景为 Unsplash 照片（作者 Erik Heddema / David Marcu，Unsplash License，来源页见 `sample-data/README.txt`），生成时原样带入 `THIRD-PARTY-NOTICES.txt`。
 6. 生成 `staging\SOURCE.txt`：源码 tag/commit、仓库地址、构建日期、权重来源、链接失效时的兜底索取说明；标题明确“源码获取方式（AGPL §6(d)），不是三年书面要约”。（不叫 SOURCE-OFFER，避免与 AGPL §6(b) 的书面要约混淆；模板归 #20。）
 7. 静态断言 staging：文件数/体积与 S2 同口径（加上权重、示例、文档、许可证的增量后另设区间），并检查 `sample-data\`、`licenses\`、`licenses\THIRD-PARTY-NOTICES.txt`、`licenses\` 下的必需全文、`SOURCE.txt` 都在。
 8. 许可自检（#20）：每个随包 `*.dist-info` 在组件表里有且仅有一行；`AGPL-3.0/LGPL-3.0/GPL-3.0/Apache-2.0/PSF-PYTHON-3.12` 全文齐全；Qt 只出现 Core/Gui/Widgets 与白名单插件（出现 Charts/WebEngine 等即失败）；声明里的版本 = `__version__`、源码链接带 tag；不满足任一条即失败。
@@ -137,7 +137,7 @@ dist\
 发版前必须跑，不在 `build.ps1` 里默认执行。验收断言：
 
 1. 用 `build\installer-stage\yolo-annotator.exe`（或 `-SkipInstall` 指定的安装后 exe）启动，3 张 `sample-data\` 图片全部预标注完成，0 失败。
-2. 断言至少 5 个框，保存后 `labels\01-街景.txt` 存在且行数为 5。
+2. 断言至少 5 个框；保存后 `labels\01-街景.txt` 存在，且行数等于该图实际预标注框数（不锁定具体张数，示例图替换见 #27）。
 3. 关闭程序，确认没有残留进程与 `%TEMP%\_MEI*` 目录（onedir 不应产生）。
 4. 自动化驱动方式在实现时固化进仓库（离屏 Qt 或 UI 自动化均可），本规格只约束上述断言。
 
