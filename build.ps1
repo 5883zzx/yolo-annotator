@@ -355,6 +355,25 @@ VSVersionInfo(
         Stop-Build ("Required files missing: " + ($missingRequired -join ", "))
     }
 
+    Write-Step "S4/S5 installer"
+    if (-not (Test-Path -LiteralPath $StageDir)) {
+        Stop-Build "S3 did not produce $StageDir"
+    }
+    $InstallerScript = Join-Path $RepoRoot "installer\build-installer.ps1"
+    if (-not (Test-Path -LiteralPath $InstallerScript)) {
+        Stop-Build "Missing installer build script: $InstallerScript"
+    }
+    $installerArgs = @{
+        AppVersion = $AppVersion
+        StageDir   = $StageDir
+        OutDir     = (Join-Path $DistDir "installer")
+    }
+    if ($Force) { $installerArgs["Force"] = $true }
+    & $InstallerScript @installerArgs
+    if ($LASTEXITCODE -ne 0) {
+        Stop-Build "Installer build failed with exit code $LASTEXITCODE"
+    }
+
     Write-Host ""
     Write-Host "Build OK" -ForegroundColor Green
     Write-Host "Version:   $AppVersion"
