@@ -415,6 +415,14 @@ def self_check(
         missing = sorted(expected - set(rows))
         extra = sorted(set(rows) - expected)
         raise LicenseError(f"组件表与最终树不一致；缺少={missing}，多出={extra}")
+    by_name = {dist.name.lower(): dist for dist in distributions}
+    for key, line in rows.items():
+        dist = by_name[key]
+        expected_line = f"  {dist.name} {dist.version} - {dist.license} - {dist.source}"
+        if line != expected_line:
+            raise LicenseError(
+                f"组件行内容与最终树不一致：{line!r} 应为 {expected_line!r}"
+            )
 
     if f"源码 tag：{tag}" not in source_text:
         raise LicenseError(f"SOURCE.txt 的源码 tag 不是 {tag}")

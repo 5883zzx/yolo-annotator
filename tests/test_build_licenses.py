@@ -186,6 +186,25 @@ def test_duplicate_component_rows_fail(tmp_path: Path):
         )
 
 
+def test_component_row_content_mismatch_fails(tmp_path: Path):
+    tree = tmp_path / "tree"
+    _write_dist_info(tree, "numpy", "2.5.5", license_expression="BSD")
+    _write_pyside6(tree)
+    out = _make_out(tmp_path)
+    distributions = bl.scan_distributions(tree)
+    row = "  numpy 9.9.9 - WRONG - https://example.invalid/numpy/"
+    with pytest.raises(bl.LicenseError, match="组件行内容与最终树不一致"):
+        bl.self_check(
+            tree=tree,
+            out_dir=out,
+            notices_text=_base_notices(row),
+            source_text=_source(),
+            distributions=distributions,
+            version="1.1.0",
+            tag="v1.1.0",
+        )
+
+
 def test_qt_outside_whitelist_fails(tmp_path: Path):
     tree = tmp_path / "tree"
     _write_dist_info(tree, "numpy", "2.5.5", license_expression="BSD")
