@@ -23,7 +23,7 @@
 - 构建本身是否正确（build.ps1 静态断言、verify.ps1 冒烟）——见 #23；
 - 预标注算法/快捷键/编辑行为的功能回归——已有测试与 verify.ps1；
 - 代码签名采购、自动更新、CI、Win7/8、32 位、macOS/Linux——母图 Out of scope；
-- 许可清单的具体文件与文案——#20；
+- 许可声明的内容与生成规则——#20/#23；本清单只核对 B4 的随包文件是否存在；
 - 使用说明/README 文案——#19；
 - 超长路径（>260 字符）首版只观察，不作为门槛。
 
@@ -151,8 +151,8 @@ Get-ChildItem $env:TEMP -Filter "_MEI*" -ErrorAction SilentlyContinue
 #### B4 安装目录内容
 
 - 步骤：列 `{app}`。
-- 预期：`yolo-annotator.exe`、`_internal\`、`yolo11n.pt` / `yolo11s.pt` / `yolo11m.pt`、`sample-data\`（3 张图 + README）、`使用说明.md`、`LICENSE`、`THIRD-PARTY-NOTICES.txt`、`SOURCE-OFFER.txt`、`licenses\`（非空）、`unins000.exe`。
-- 阻断：是（缺权重/示例/文档/许可文件）；licenses 的具体清单归 #20，本项只查非空。
+- 预期：`yolo-annotator.exe`、`_internal\`、`yolo11n.pt` / `yolo11s.pt` / `yolo11m.pt`、`sample-data\`（3 张图 + README）、`使用说明.md`、`LICENSE`、`licenses\`（含 `THIRD-PARTY-NOTICES.txt`、`AGPL-3.0.txt`、`LGPL-3.0.txt`、`GPL-3.0.txt`、`Apache-2.0.txt`、`PSF-PYTHON-3.12.txt`、`MIT-yolo-annotator.txt`、`ultralytics-LICENSE.txt`、`opencv-python-LICENSE.txt`、`opencv-python-LICENSE-3RD-PARTY.txt`）、`SOURCE.txt`、`unins000.exe`；没有 `源码\` 目录。
+- 阻断：是（缺权重/示例/文档/许可文件）。
 
 #### B5 安装目录数据边界
 
@@ -177,7 +177,7 @@ Get-ChildItem $env:TEMP -Filter "_MEI*" -ErrorAction SilentlyContinue
 #### C3 示例预标注与保存
 
 - 步骤：把 `sample-data\` 复制到 `D:\acceptance\images`（或 D2 的中文路径，二者可合并）；导入 → 开始预标注；打开 01-街景，数框；按 S 保存。
-- 预期：3 张全部完成、0 失败；01-街景至少 5 个框；`labels\01-街景.txt` 存在且 5 行；`.annotator\drafts.json` 存在。
+- 预期：3 张全部完成、0 失败；01-街景至少 5 个框；`labels\01-街景.txt` 存在，且行数等于该图实际预标注框数（不锁定固定行数）；`.annotator\drafts.json` 存在。
 - 阻断：是。
 
 #### C4 进程与临时目录清理
@@ -408,7 +408,7 @@ Get-ChildItem $env:TEMP -Filter "_MEI*" -ErrorAction SilentlyContinue
 - Win7/8、32 位、macOS/Linux；
 - 超长路径（>260 字符）的通过标准；
 - 便携版（#22 首版不发）；
-- 许可清单的具体文件与文案（#20）、使用说明/README 文案（#19）。
+- 许可声明的内容与生成规则（#20/#23，本清单只核对文件是否存在）、使用说明/README 文案（#34）。
 
 ## 附：实测结果回填
 

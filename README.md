@@ -4,7 +4,8 @@ PC 端批量图片预标注工具：导入一个文件夹 → YOLO11 在后台�
 
 为杂草这类"目标多、误检多、人工只需要删框"的数据集设计。不做手动画框、不做拖拽调整、不做通用标注平台。
 
-当前版本 **v1.0.0**。免安装的 exe 版和给老师看的说明见 [docs/使用说明.md](docs/使用说明.md)。
+- **普通用户**：下载安装版 setup.exe，双击安装即可，见 [docs/使用说明.md](docs/使用说明.md)。
+- **开发者**：从源码安装、运行和测试，见下面的「源码安装」「运行」与「测试」。
 
 ## 界面
 
@@ -24,7 +25,20 @@ PC 端批量图片预标注工具：导入一个文件夹 → YOLO11 在后台�
 - 预标注结果缓存为 JSON 草稿，审核只读写草稿与 txt，绝不重复跑模型
 - 切换图片 / 关闭窗口时，有未保存的删除会弹窗拦一下
 
-## 安装
+## 安装版（普通用户）
+
+Windows 10/11 x64，双击分发来的 `yolo-annotator-<版本>-setup.exe`，按向导点「下一步」：
+
+- 默认装到当前用户的 `%LOCALAPPDATA%\Programs\yolo-annotator`，全程不需要管理员权限，不弹 UAC；
+- 自带 `yolo11n.pt` / `yolo11s.pt` / `yolo11m.pt` 三个权重和示例数据，装完断网也能用，不需要装 Python；
+- 桌面和开始菜单有快捷方式，卸载在「设置 → 应用」；
+- 安装包未签名，首次运行可能遇到 SmartScreen 或 Smart App Control，处理步骤见 [docs/使用说明.md](docs/使用说明.md)。
+
+安装、升级、卸载、包内文件与许可说明都在 [docs/使用说明.md](docs/使用说明.md)。版本变化见 [变更记录](docs/CHANGELOG.md)，发布时用 [发布说明模板](docs/发布说明模板.md) 生成随包的安装说明。
+
+## 源码安装（开发者）
+
+以下内容只对从源码运行有效；安装版用户不需要。
 
 需要 Python 3.10+（开发机为 3.12）。
 
@@ -52,15 +66,19 @@ pip install -r requirements.lock -i https://pypi.tuna.tsinghua.edu.cn/simple
 注意 CUDA 版 torch 会覆盖锁文件里的 `torch==2.15.0`，这是唯一一处刻意偏离。
 2GB 显存的小卡（如 MX250）上，CPU 往往比 GPU 更稳，界面里选 `cpu` 即可。
 
-## 运行
+## 运行（源码）
 
 ```powershell
 python app.py
 ```
 
+安装版用户直接点桌面或开始菜单的快捷方式，不需要这一节。
+
 首次用 `yolo11s.pt` 会联网下载权重（约 19MB），之后离线可用。权重文件会落在当前目录。
 
-## 首次运行下载权重失败怎么办
+## 首次运行下载权重失败怎么办（仅源码运行）
+
+安装版已内置三个权重，本节只对源码运行有效。
 
 有些网络环境（公司代理、证书链不全）下 ultralytics 自动下载会报
 `SSLCertVerificationError` / `CRYPT_E_NO_REVOCATION_CHECK`。手动下载一样的效果：
@@ -163,9 +181,8 @@ python -m pytest
 
 ## 许可证
 
-本仓库代码是 [MIT](LICENSE)：用它、改它、发给别人测、甚至商用都行，
-保留版权声明和许可声明即可。
+本仓库自有代码是 [MIT](LICENSE)：保留版权声明和许可声明即可使用、修改、分发。
 
-依赖的 **ultralytics 库和 `yolo11*.pt` 权重是 AGPL-3.0 / 商业授权**，不在本仓库的
-MIT 范围内。自己本地用没问题；如果要以二进制形式（比如打包好的 exe）分发给别人，
-按 AGPL 需要提供对应源码，或者向 Ultralytics 购买商业授权。
+但随安装包分发的产物包含 **ultralytics 库与 `yolo11*.pt` 权重（AGPL-3.0）**，因此**分发产物整体按 AGPL-3.0 提供**，不是 MIT。自己本地或作业使用不受影响；对外分发安装包时，须按 AGPL-3.0 提供对应源码。
+
+随包的第三方声明与各许可证全文在安装目录 `licenses\`（汇总见 `licenses\THIRD-PARTY-NOTICES.txt`），源码获取方式见安装目录 `SOURCE.txt`。仓库地址：https://github.com/5883zzx/yolo-annotator
