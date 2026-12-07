@@ -4,10 +4,10 @@
     Build the yolo-annotator onedir with a clean Python environment.
 
 .DESCRIPTION
-    This is the first slice of the Windows installer pipeline (ticket #29):
+    Windows installer pipeline:
     S0 preflight, S1 clean venv, S2 PyInstaller application build and static
-    assertions. Staging, licensing and the Inno Setup installer are added by
-    later tickets (#31/#32).
+    assertions, S3 staging assembly + license generation, S4/S5 Inno Setup
+    compile, publish and build-info.txt.
 
     The version comes from src/yolo_annotator/__init__.py (__version__).
     build/version_info.txt is generated here so the exe carries the same
@@ -30,6 +30,10 @@
     Skip venv creation and dependency installation. Use with -SkipAppBuild
     for assertion-only checks against an existing onedir.
 
+.PARAMETER KeepStage
+    Keep the failed temporary staging tree for inspection (passed to
+    installer/build-stage.ps1). Successful staging is always kept for S4.
+
 .EXAMPLE
     .\build.ps1
 
@@ -42,7 +46,8 @@ param(
     [switch]$Force,
     [switch]$SkipAppBuild,
     [switch]$ReuseVenv,
-    [switch]$SkipEnv
+    [switch]$SkipEnv,
+    [switch]$KeepStage
 )
 
 Set-StrictMode -Version Latest
@@ -122,7 +127,11 @@ try {
         "sample-data\03-空白.png",
         "sample-data\README.txt",
         "docs\使用说明.md",
-        "LICENSE"
+        "LICENSE",
+        "installer\build-stage.ps1",
+        "installer\build-licenses.ps1",
+        "installer\licenses\templates\THIRD-PARTY-NOTICES.template.txt",
+        "installer\licenses\texts\AGPL-3.0.txt"
     )
     $missing = @()
     foreach ($item in $required) {
@@ -353,6 +362,25 @@ VSVersionInfo(
     }
     if ($missingRequired.Count -gt 0) {
         Stop-Build ("Required files missing: " + ($missingRequired -join ", "))
+    }
+
+    Write-Step "S3 staging"
+    $StageDir = Join-Path $BuildDir "installer-stage"
+    $StageScript = Join-Path $RepoRoot "installer\build-stage.ps1"
+    if (-not (Test-Path -LiteralPath $StageScript)) {
+        Stop-Build "Missing staging script: $StageScript"
+    }
+    $stageArgs = @{
+        DistDir    = $AppDir
+        OutDir     = $StageDir
+        AppVersion = $AppVersion
+        Tag        = "v$AppVersion"
+        BuildDate  = (Get-Date).ToString("yyyy-MM-dd")
+    }
+    if ($KeepStage) { $stageArgs["KeepStage"] = $true }
+    & $StageScript @stageArgs
+    if ($LASTEXITCODE -ne 0) {
+        Stop-Build "Staging assembly failed with exit code $LASTEXITCODE"
     }
 
     Write-Step "S4/S5 installer"
