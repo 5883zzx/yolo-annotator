@@ -129,9 +129,17 @@ try {
         "docs\使用说明.md",
         "LICENSE",
         "installer\build-stage.ps1",
+        "installer\assert-stage.ps1",
         "installer\build-licenses.ps1",
         "installer\licenses\templates\THIRD-PARTY-NOTICES.template.txt",
-        "installer\licenses\texts\AGPL-3.0.txt"
+        "installer\licenses\texts\AGPL-3.0.txt",
+        "installer\licenses\texts\LGPL-3.0.txt",
+        "installer\licenses\texts\GPL-3.0.txt",
+        "installer\licenses\texts\Apache-2.0.txt",
+        "installer\licenses\texts\PSF-PYTHON-3.12.txt",
+        "installer\licenses\upstream\ultralytics-LICENSE.txt",
+        "installer\licenses\upstream\opencv-python-LICENSE.txt",
+        "installer\licenses\upstream\opencv-python-LICENSE-3RD-PARTY.txt"
     )
     $missing = @()
     foreach ($item in $required) {
@@ -308,8 +316,8 @@ VSVersionInfo(
     Write-Host "Files: $fileCount"
     Write-Host "Size: $sizeMb MB"
     # S2 is the app-only onedir: weights, sample data, docs and licenses are
-    # added by the staging step later (#31). Measured baseline for this tree is
-    # 3290 files / 629.3 MB; the full-package 3907/701.3 MB target belongs to S3.
+    # added by S3. Measured baseline for this tree is 3290 files / 629.3 MB;
+    # S3 measures 3310 files / 692.7 MB and asserts against that.
     if ($fileCount -lt 3100 -or $fileCount -gt 3500) {
         Stop-Build "File count $fileCount is outside 3100-3500 for the app-only onedir"
     }
@@ -383,6 +391,15 @@ VSVersionInfo(
         Stop-Build "Staging assembly failed with exit code $LASTEXITCODE"
     }
 
+    $AssertScript = Join-Path $RepoRoot "installer\assert-stage.ps1"
+    if (-not (Test-Path -LiteralPath $AssertScript)) {
+        Stop-Build "Missing staging assertion script: $AssertScript"
+    }
+    & $AssertScript -StageDir $StageDir -AppVersion $AppVersion
+    if ($LASTEXITCODE -ne 0) {
+        Stop-Build "Staging assertions failed with exit code $LASTEXITCODE"
+    }
+
     Write-Step "S4/S5 installer"
     if (-not (Test-Path -LiteralPath $StageDir)) {
         Stop-Build "S3 did not produce $StageDir"
@@ -400,6 +417,11 @@ VSVersionInfo(
     & $InstallerScript @installerArgs
     if ($LASTEXITCODE -ne 0) {
         Stop-Build "Installer build failed with exit code $LASTEXITCODE"
+    }
+
+    if (-not $KeepStage -and (Test-Path -LiteralPath $StageDir)) {
+        Remove-Item -LiteralPath $StageDir -Recurse -Force
+        Write-Host "Staging removed (pass -KeepStage to keep it): $StageDir"
     }
 
     Write-Host ""

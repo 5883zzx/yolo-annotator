@@ -33,16 +33,10 @@
     版本；缺省从 src\yolo_annotator\__init__.py 解析。
 
 .PARAMETER Tag
-    源码 tag，必须等于 v<版本>；缺省 v<版本>。
+    源码 tag，必须显式传入且等于 v<版本>；不传即失败。
 
 .PARAMETER BuildDate
     SOURCE.txt 里的构建日期，默认今天（YYYY-MM-DD）。
-
-.PARAMETER SkipSizeCheck
-    仅供小样本自动化测试跳过 3300 文件/693 MB 的规模断言；正式构建不要传。
-
-.PARAMETER SkipExeVersionCheck
-    仅供小样本自动化测试跳过 exe 版本资源断言；正式构建不要传。
 
 .PARAMETER KeepStage
     失败时保留临时 staging 目录，便于排查。
@@ -59,10 +53,8 @@ param(
     [string]$DocsFile = "",
     [string]$LicenseFile = "",
     [string]$AppVersion = "",
-    [string]$Tag = "",
+    [Parameter(Mandatory = $true)][string]$Tag,
     [string]$BuildDate = "",
-    [switch]$SkipSizeCheck,
-    [switch]$SkipExeVersionCheck,
     [switch]$KeepStage
 )
 
@@ -106,7 +98,6 @@ if (-not $AppVersion) {
     }
     $AppVersion = $Matches[1]
 }
-if (-not $Tag) { $Tag = "v$AppVersion" }
 if ($Tag -ne "v$AppVersion") {
     Stop-Stage "Source tag must be v$AppVersion, got $Tag"
 }
@@ -138,7 +129,11 @@ foreach ($item in $requiredInputs) {
     if (-not $exists) { $missing += "$($item.Label) ($($item.Path))" }
 }
 if ($missing.Count -gt 0) {
-    Stop-Stage ("Missing staging inputs: " + ($missing -join "; "))
+    $hint = ""
+    if (@($missing | Where-Object { $_ -match 'yolo11[nms]\.pt' }).Count -gt 0) {
+        $hint = " (weights: run .\download_weights.ps1)"
+    }
+    Stop-Stage ("Missing staging inputs: " + ($missing -join "; ") + $hint)
 }
 
 $Parent = Split-Path -Parent $OutDir
@@ -148,7 +143,6 @@ if (Test-Path -LiteralPath $TempStage) {
     Remove-Item -LiteralPath $TempStage -Recurse -Force
 }
 
-$succeeded = $false
 try {
     Write-Host "Staging: $OutDir"
     Write-Host "Version: $AppVersion"
@@ -165,12 +159,18 @@ try {
     Copy-Item -LiteralPath $LicenseFile -Destination (Join-Path $TempStage "LICENSE") -Force
 
     Write-Host "Generating licenses and SOURCE.txt ..."
-    & $LicensesScript -Tree $TempStage -Out $TempStage -Version $AppVersion -Tag $Tag -BuildDate $BuildDate
+    & $LicensesScript -Tree $DistDir -Out $TempStage -Version $AppVersion -Tag $Tag -BuildDate $BuildDate
     if ($LASTEXITCODE -ne 0) {
         Stop-Stage "License generation/self-check failed with exit code $LASTEXITCODE"
     }
 
     # --- assertions ---
+    $stageLicenseHash = (Get-FileHash -LiteralPath (Join-Path $TempStage "LICENSE") -Algorithm SHA256).Hash
+    $mitHash = (Get-FileHash -LiteralPath (Join-Path $TempStage "licenses\MIT-yolo-annotator.txt") -Algorithm SHA256).Hash
+    if ($stageLicenseHash -ne $mitHash) {
+        Stop-Stage "licenses\MIT-yolo-annotator.txt must equal the staging LICENSE"
+    }
+
     $requiredStage = @(
         "yolo-annotator.exe", "_internal", "yolo11n.pt", "yolo11s.pt", "yolo11m.pt",
         "sample-data", "使用说明.md", "LICENSE", "SOURCE.txt",
@@ -188,14 +188,6 @@ try {
         Stop-Stage "Staging must not contain a 源码 directory"
     }
 
-    if (-not $SkipExeVersionCheck) {
-        $stageExe = Join-Path $TempStage "yolo-annotator.exe"
-        $stageExeVersion = [string](Get-Item -LiteralPath $stageExe).VersionInfo.FileVersion
-        if (-not $stageExeVersion.StartsWith($AppVersion)) {
-            Stop-Stage "Staging exe version '$stageExeVersion' does not match $AppVersion"
-        }
-    }
-
     $stageFiles = @(Get-ChildItem -LiteralPath $TempStage -Recurse -File)
     $stageFileCount = $stageFiles.Count
     $stageSizeBytes = ($stageFiles | Measure-Object -Property Length -Sum).Sum
@@ -204,23 +196,11 @@ try {
     Write-Host "Files: $stageFileCount"
     Write-Host "Size:  $stageSizeMb MB"
 
-    # 实测基线（1.1.0 裁剪后）：3310 文件 / 692.7 MB。#25/#28 的 3907 文件是
-    # #29 裁剪前的盘点值，不能直接用于最终树；这里按实测 ±5% 设区间。
-    if (-not $SkipSizeCheck) {
-        if ($stageFileCount -lt 3145 -or $stageFileCount -gt 3475) {
-            Stop-Stage "Staging file count $stageFileCount is outside 3145-3475"
-        }
-        if ($stageSizeMb -lt 658 -or $stageSizeMb -gt 728) {
-            Stop-Stage "Staging size $stageSizeMb MB is outside 658-728 MB"
-        }
-    }
-
     # --- publish ---
     if (Test-Path -LiteralPath $OutDir) {
         Remove-Item -LiteralPath $OutDir -Recurse -Force
     }
     Move-Item -LiteralPath $TempStage -Destination $OutDir
-    $succeeded = $true
 
     Write-Host ""
     Write-Host "Staging OK" -ForegroundColor Green

@@ -88,7 +88,7 @@ dist\
 
 ### S3 组装 staging
 
-实现入口：`installer\build-stage.ps1`（内部调用 `installer\build-licenses.ps1`）。先在 `build\.installer-stage.tmp-<pid>` 组装，全部断言通过后才替换 `build\installer-stage`；失败删除临时目录，`-KeepStage` 保留临时目录排查。build.ps1 负责在 S2 之后调用它。
+实现入口：`installer\build-stage.ps1` 负责组装（在临时目录完成后再替换 `build\installer-stage`，并调用 `installer\build-licenses.ps1`）；`installer\assert-stage.ps1` 负责文件数、体积与 exe 版本断言。`build.ps1` 在 S2 之后依次调用两者。组装失败清理临时目录，`-KeepStage` 保留临时目录排查；整个构建成功后 staging 默认删除，`-KeepStage` 保留。
 
 1. 清空并重建 `build\installer-stage\`。
 2. 把 `dist\yolo-annotator\*` 原样复制到 staging 根。

@@ -96,8 +96,6 @@ def _common(inputs: dict[str, Path], out: Path | None = None) -> list[str]:
         "v1.1.0",
         "-BuildDate",
         "2026-12-07",
-        "-SkipSizeCheck",
-        "-SkipExeVersionCheck",
     ]
 
 
@@ -128,9 +126,26 @@ def test_stage_assembles_full_tree(tmp_path: Path):
     assert "numpy 2.5.5" in (out / "licenses" / "THIRD-PARTY-NOTICES.txt").read_text(
         encoding="utf-8-sig"
     )
-    # 成功后不留临时目录
-    leftovers = list(out.parent.glob(".installer-stage.tmp-*"))
-    assert leftovers == []
+    # 成功后只留正式 staging 目录，没有组装用的临时目录
+    assert [entry.name for entry in out.parent.iterdir()] == ["installer-stage"]
+
+
+def test_missing_weight_points_to_download_script(tmp_path: Path):
+    inputs = _make_inputs(tmp_path)
+    (inputs["weights"] / "yolo11m.pt").unlink()
+    result = _run(*_common(inputs))
+    assert result.returncode != 0
+    assert "download_weights.ps1" in (result.stdout + result.stderr)
+
+
+def test_tag_is_required(tmp_path: Path):
+    inputs = _make_inputs(tmp_path)
+    args = _common(inputs)
+    args.remove("-Tag")
+    args.remove("v1.1.0")
+    result = _run(*args)
+    assert result.returncode != 0
+    assert not inputs["out"].exists()
 
 
 def _duplicate_dist_info(inputs: dict[str, Path]) -> None:
@@ -149,7 +164,7 @@ def test_failure_leaves_no_half_built_stage(tmp_path: Path):
     result = _run(*_common(inputs))
     assert result.returncode != 0
     assert not inputs["out"].exists()
-    assert list(inputs["out"].parent.glob(".installer-stage.tmp-*")) == []
+    assert list(inputs["out"].parent.iterdir()) == []
 
 
 def test_keep_stage_keeps_failed_temp_tree(tmp_path: Path):
@@ -157,7 +172,8 @@ def test_keep_stage_keeps_failed_temp_tree(tmp_path: Path):
     _duplicate_dist_info(inputs)
     result = _run(*_common(inputs), "-KeepStage")
     assert result.returncode != 0
-    leftovers = list(inputs["out"].parent.glob(".installer-stage.tmp-*"))
-    assert len(leftovers) == 1
-    assert (leftovers[0] / "yolo-annotator.exe").exists()
-    shutil.rmtree(leftovers[0])
+    assert not inputs["out"].exists()
+    kept = [entry for entry in inputs["out"].parent.iterdir()]
+    assert len(kept) == 1
+    assert (kept[0] / "yolo-annotator.exe").exists()
+    shutil.rmtree(kept[0])
