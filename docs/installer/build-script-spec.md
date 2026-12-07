@@ -1,7 +1,7 @@
 # build.ps1 构建脚本规格（v1）
 
 > 日期：2026-12-07 · wayfinder 票《构建脚本规格》#23。
-> 输入：《安装器选型与安装布局》#21 的 `.iss` 选项表、《盘点并裁剪安装内容》#25 §8 的裁剪项、《许可与第三方声明清单》#20 §7 的随包清单（票未关，本规格只约定目录契约，不定义清单内容）。
+> 输入：《安装器选型与安装布局》#21 的 `.iss` 选项表、《盘点并裁剪安装内容》#25 §8 的裁剪项、《许可与第三方声明清单》#20 的决议（已关闭；随包清单、生成规则与自检见该票，本规格只约定目录契约与执行时点）。
 > 本文件只定义步骤、契约与验收，不含实现代码；落地时按本文件写 `build.ps1` / `verify.ps1`。
 
 ## 0. 一句话
@@ -36,7 +36,7 @@
   - `sample-data\`（3 张示例图 + README）；
   - `docs\使用说明.md`、`LICENSE`；
   - `installer\yolo-annotator.iss`（按 #21 的选项表）；
-  - `installer\THIRD-PARTY-NOTICES.txt` 与 `installer\licenses\`（内容归 #20，本规格只要求目录存在且非空）。
+  - `installer\licenses\`（模板与固定全文：`THIRD-PARTY-NOTICES.template.txt`、`texts\`、`upstream\`，按 #20；组件表不静态维护，构建时按最终树生成）。
 
 网络：只有 `pip install` 需要包索引，可用 `-PipIndexUrl` 覆盖（默认官方，国内可传清华源）；权重与模型不联网。
 
@@ -83,7 +83,7 @@ dist\
    - `yolo-annotator.exe` 存在，且资源版本等于 `__version__`；
    - 文件数在 **3712–4102**（#25 的 3907 ±5%）；
    - 总体积在 **666–736 MB**（#25 的 701.3 MB ±5%）；
-   - 禁止项一个都不能出现：`_internal\_polars_runtime_32\`、`_internal\matplotlib\`、`_internal\cv2\opencv_videoio_ffmpeg*.dll`、`_internal\PySide6\translations\`、`_internal\PySide6\Qt6Qml.dll`、`_internal\PySide6\Qt6Quick.dll`、`_internal\torch\include\`、`_internal\torch\bin\protoc.exe`；
+   - 禁止项一个都不能出现：`_internal\_polars_runtime_32\`、`_internal\matplotlib\`、`_internal\cv2\opencv_videoio_ffmpeg*.dll`、`_internal\PySide6\translations\`、`_internal\PySide6\Qt6Qml.dll`、`_internal\PySide6\Qt6Quick.dll`、`_internal\torch\include\`、`_internal\torch\bin\protoc.exe`；另断言整棵树没有 `*ffmpeg*.dll` 或 `avcodec-*` DLL（#20 定：裁剪后不带 FFmpeg；出现即失败，不提供放行开关）；
    - 必需项存在：`_internal\python312.dll`、`_internal\torch\lib\torch_cpu.dll`、`_internal\cv2\cv2.pyd`、`_internal\PySide6\plugins\platforms\qwindows.dll`、`_internal\ultralytics\cfg\`。
 
 ### S3 组装 staging
@@ -91,10 +91,11 @@ dist\
 1. 清空并重建 `build\installer-stage\`。
 2. 把 `dist\yolo-annotator\*` 原样复制到 staging 根。
 3. 复制三个权重到 staging 根；缺失即停（提示 `download_weights.ps1`）。
-4. 复制 `sample-data\` 到 `staging\sample-data\`（保留文件夹，不再散落到根目录）；复制 `docs\使用说明.md`、`LICENSE` 到 staging 根。
-5. 复制 `installer\THIRD-PARTY-NOTICES.txt` 到 staging 根；复制 `installer\licenses\*` 到 `staging\licenses\`。目录为空即停。
-6. 生成 `staging\SOURCE-OFFER.txt`：源码 tag/commit、仓库地址、构建日期、权重来源；内容模板归 #20。
-7. 静态断言 staging：文件数/体积与 S2 同口径（加上权重、示例、文档、许可证的增量后另设区间），并检查 `sample-data\`、`licenses\`、`THIRD-PARTY-NOTICES.txt`、`SOURCE-OFFER.txt` 都在。
+4. 复制 `sample-data\` 到 `staging\sample-data\`（保留文件夹，不再散落到根目录）；复制 `docs\使用说明.md`、`LICENSE` 到 staging 根，并把 `LICENSE` 另存一份到 `staging\licenses\MIT-yolo-annotator.txt`（与根 `LICENSE` 同内容，供许可索引指向）。
+5. 生成许可材料：以 `dist\yolo-annotator\` 最终树为输入，扫每个 `*.dist-info\METADATA` 出组件表，与 `installer\licenses\` 的模板/固定全文拼装成 `build\installer-stage\licenses\THIRD-PARTY-NOTICES.txt`（UTF-8 BOM），并把 `installer\licenses\` 的固定全文原样复制到 `staging\licenses\`。写入版本号与源码 tag（tag 未传即失败）。目录为空或模板缺失即停。
+6. 生成 `staging\SOURCE.txt`：源码 tag/commit、仓库地址、构建日期、权重来源、链接失效时的兜底索取说明；标题明确“源码获取方式（AGPL §6(d)），不是三年书面要约”。（不叫 SOURCE-OFFER，避免与 AGPL §6(b) 的书面要约混淆；模板归 #20。）
+7. 静态断言 staging：文件数/体积与 S2 同口径（加上权重、示例、文档、许可证的增量后另设区间），并检查 `sample-data\`、`licenses\`、`licenses\THIRD-PARTY-NOTICES.txt`、`licenses\` 下的必需全文、`SOURCE.txt` 都在。
+8. 许可自检（#20）：每个随包 `*.dist-info` 在组件表里有且仅有一行；`AGPL-3.0/LGPL-3.0/GPL-3.0/Apache-2.0/PSF-PYTHON-3.12` 全文齐全；Qt 只出现 Core/Gui/Widgets 与白名单插件（出现 Charts/WebEngine 等即失败）；声明里的版本 = `__version__`、源码链接带 tag；不满足任一条即失败。
 
 ### S4 编译安装器
 
@@ -127,7 +128,7 @@ dist\
 `.iss`：
 
 - 除 #21 已定的选项外，`[Files]` 的源改为 `{#StageDir}\*`，`DestDir: "{app}"`；
-- `InfoBeforeFile={#StageDir}\THIRD-PARTY-NOTICES.txt`；
+- `InfoBeforeFile={#StageDir}\licenses\THIRD-PARTY-NOTICES.txt`（只读信息页；不设 `LicenseFile`，不要求勾选接受）；
 - `OutputBaseFilename=yolo-annotator-{#AppVersion}-setup`（按 #22 的发布物命名，覆盖 #21 表里的写法）；
 - `[UninstallDelete]` 保持不写，卸载只删安装时铺下的文件。
 
@@ -150,7 +151,7 @@ dist\
 
 ## 8. 不在本规格内
 
-- 许可证清单的具体文件与文案（#20）；
+- 许可证生成器的实现细节（决议见 #20，本规格只约束“按最终树生成 + 自检阻断”的契约）；
 - 压缩档位、分卷与发布渠道（#22）；
 - 干净机安装/卸载/SmartScreen/SAC 验收（#26）；
 - 使用说明与 README 改版（#19）；
