@@ -102,18 +102,36 @@ begin
   Result := not SelfCheckOk;
 end;
 
+function GetCustomSetupExitCode: Integer;
+begin
+  // 静默安装也把自检结果交给调用方：自检没通过就不是「装好了」。
+  if SelfCheckOk then
+    Result := 0
+  else
+    Result := 8;
+end;
+
 function ReadSelfCheckMessage: String;
 var
-  Text, Marker: String;
-  Position: Integer;
+  Lines: TStringList;
+  Index: Integer;
+  FileName: String;
 begin
   Result := '';
-  if LoadStringFromFile(ExpandConstant('{localappdata}\yolo-annotator\selfcheck-result.txt'), Text) then
-  begin
-    Marker := 'message=';
-    Position := Pos(Marker, Text);
-    if Position > 0 then
-      Result := Trim(Copy(Text, Position + Length(Marker), 240));
+  FileName := ExpandConstant('{localappdata}\yolo-annotator\selfcheck-result.txt');
+  if not FileExists(FileName) then
+    Exit;
+  Lines := TStringList.Create;
+  try
+    Lines.LoadFromFile(FileName);
+    for Index := 0 to Lines.Count - 1 do
+      if Pos('message=', Lines[Index]) = 1 then
+      begin
+        Result := Trim(Copy(Lines[Index], Length('message=') + 1, 240));
+        Break;
+      end;
+  finally
+    Lines.Free;
   end;
 end;
 
