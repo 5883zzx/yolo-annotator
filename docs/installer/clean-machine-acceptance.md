@@ -394,6 +394,12 @@ Get-ChildItem $env:TEMP -Filter "_MEI*" -ErrorAction SilentlyContinue
 - 观察项有数据，留作下一版基线；
 - 结果表随发布记录/票留档。
 
+> 例外（2026-12-07，仅 #37 本次发布）：本版按课程项目提交口径发布，上列门槛未全部满足：
+> D/E/F 组未执行（缺第二台干净机与中文名账户，业主决定延后，#35）；G 组中 G2/G3/G5/G6
+> 未执行、G1 未触发不判通过（#36 以 wontfix 关闭）。该例外不改变本清单作为正式发布门槛的
+> 定义；转正式发布时须按本节原门槛重跑。已接受的剩余风险写在随包 `安装说明.txt` 与
+> `docs/发布记录.md`。
+
 ## 7. 与 #23 verify.ps1 的关系
 
 - build.ps1 的静态断言 + verify.ps1 在构建机跑；本清单在干净机跑；两者都过才发布。
@@ -419,9 +425,13 @@ Get-ChildItem $env:TEMP -Filter "_MEI*" -ErrorAction SilentlyContinue
 
 ### Win11 主验收机 results
 
+> 本表由 `accept.ps1 -Machine win11` 登记，实际执行机是 Win10 22H2（10.0.19045），非干净机；
+> B1 是脚本安装（向导页、无 UAC 属人工观察项）；C1 记有「offline not set」，断网首启未实测；
+> D/E/F 未执行。A1/A2 已于 #37 用同目录 `安装说明.txt` 复跑通过（2026-12-07 20:16）。
+
 | id | status | evidence |
 | --- | --- | --- |
-| A1 | 通过 | yolo-annotator-1.1.0-setup.exe + build-info.txt<br>D:\yolo-annotator\dist\installer\yolo-annotator-1.1.0-setup.exe<br>D:\yolo-annotator\dist\installer\build-info.txt |
+| A1 | 通过 | yolo-annotator-1.1.0-setup.exe + 安装说明.txt<br>D:\yolo-annotator\dist\installer\yolo-annotator-1.1.0-setup.exe<br>D:\yolo-annotator\dist\installer\安装说明.txt |
 | A2 | 通过 | 与安装说明逐字一致<br>F17418B44D2B07C209273793EDC9A35525CB9D9DC438693B61951B7A0AD48306 |
 | A3 | 通过 | 227.9 MB, 体积在 197-241 MB 内<br>227.9 |
 | B1 | 通过 | C:\Users\zzx\AppData\Local\Programs\yolo-annotator, 35.2 秒 (已安装)<br>C:\Users\zzx\AppData\Local\Programs\yolo-annotator |
