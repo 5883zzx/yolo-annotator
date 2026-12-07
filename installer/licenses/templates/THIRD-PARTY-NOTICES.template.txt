@@ -1,0 +1,42 @@
+YOLO 批量预标注工具 - 第三方软件与许可声明
+版本：{{VERSION}}
+
+本分发产物包含 ultralytics 软件与 YOLO 预训练权重，整体按 GNU Affero General Public
+License v3.0 (AGPL-3.0) 提供，不按 MIT 提供。本仓库自有代码仍为 MIT。
+以英文许可证原文为准。
+
+一、核心组件
+  ultralytics {{ULTRALYTICS_VERSION}}（含 yolo11n.pt / yolo11s.pt / yolo11m.pt 权重） - AGPL-3.0
+  Qt / PySide6 {{PYSIDE6_VERSION}} - LGPL-3.0（动态 DLL 分发，允许替换）
+  OpenCV (opencv-python {{OPENCV_VERSION}}) - Apache-2.0
+  Python 运行时 {{PYTHON_VERSION}} - PSF License
+  PyInstaller {{PYINSTALLER_VERSION}} - GPL-2.0-or-later with bootloader exception
+  Microsoft Visual C++ Runtime - Microsoft Visual Studio license terms
+
+二、随包 Python 发行版（按最终打包树自动生成）
+{{COMPONENT_ROWS}}
+
+三、许可证全文与上游原文
+  licenses\AGPL-3.0.txt
+  licenses\LGPL-3.0.txt
+  licenses\GPL-3.0.txt
+  licenses\Apache-2.0.txt
+  licenses\PSF-PYTHON-3.12.txt
+  licenses\MIT-yolo-annotator.txt
+  licenses\ultralytics-LICENSE.txt
+  licenses\opencv-python-LICENSE.txt
+  licenses\opencv-python-LICENSE-3RD-PARTY.txt
+  本目录不含 FFmpeg 全文：裁剪后的包内没有 FFmpeg DLL。若将来随包出现 FFmpeg，
+  必须补充 LGPL-2.1 全文与 FFmpeg 声明。
+
+四、示例图片
+  sample-data/01-街景.jpg：Unsplash 照片，作者 Erik Heddema，来源页
+    https://unsplash.com/photos/7qheceNIy7k
+  sample-data/02-街景.jpg：Unsplash 照片，作者 David Marcu，来源页
+    https://unsplash.com/photos/7dwwcdv7wc4
+  许可：Unsplash License（https://unsplash.com/license）。
+  sample-data/03-空白.png：本项目自制纯色图。
+
+五、源码
+  对应源码的获取方式见安装根目录 SOURCE.txt；仓库：
+  {{REPO_URL}}
